@@ -71,8 +71,9 @@ You have to touch **three places** or the model will never see your change:
 1. `internal/tools/definitions.go` — append to the package-level `tools.All` slice, which is
    sent on every request.
 2. `internal/tools/tools.go` — add the tool name to the `Handle` switch.
-3. The handler itself (`files.go`, `command.go`, or `planhelpers.go`), taking an
-   `*ollama.ToolCall`.
+3. The handler itself (`files.go`, `search.go`, `command.go`, or `planhelpers.go`), taking an
+   `*ollama.ToolCall`. Read-only tools with an optional `path` (`list_directory`,
+   `search_files`) share `resolveOptionalPath` in `files.go`.
 
 **Hard contract:** every handler must return an `ollama.Message` with `Role: "tool"`, and every
 failure must have a `Content` that starts with the literal string `error`. The runaway-loop
@@ -92,7 +93,7 @@ These are known and cause it to work any fix's would need larger discussion.
 - **File creation goes through `edit_file`** To save tokens and simplify for small models create_file
   was combined with edit_file. Edit file with an empty old_text creates the file (and parent directories). 
   An existing file is only written when old_text matches exacly once, so a normal edit cannot silently 
-  truncate it. Check `isProtected` in any new file handler; protected files match on
+  truncate it. Check `isProtected` in any new handler that writes; protected files match on
   basename only.
 - **Only the first tool call per assistant message runs** (`firstCallOnly`). Extra calls in the
   same message are dropped silently.

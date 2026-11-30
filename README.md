@@ -53,7 +53,7 @@ Sections of MetCode are featured in the XERJ corpus.
 
 - **Chatting with Local Ollama Server** no cost, no limits, and no data going to big companies!
 - **Model Selection** Download and use whatever model you want and `/change-model` mid session
-- **File Tools** List directory, read files, create files or edit files, all sandboxed to the directory metcode is launched from
+- **File Tools** List directories, read files, search file contents, create files or edit files, all sandboxed to the directory metcode is launched from
 - **Robust Tool Calls** Recovers many tool calls that small models write as plain text, so a model that fumbles the format still gets the work done
 - **Command Execution** Can run shell commands in your directory
 - **Confirmation Before Changes** Every edit and command execution shows a diff and only completes after user input
@@ -216,7 +216,7 @@ Type any of these at the prompt (not sent to the model):
 
 Models can make mistakes, here are guardrails to minimize damage.
 
-- **Sandboxed File Tools** File tools resolve paths against the directory you launched from and reject anything that escapes it. The check is lexical: symlinks inside the project are not resolved, so a symlink that points outside could still be followed.
+- **Sandboxed File Tools** File tools resolve paths against the directory you launched from, following symlinks, and reject anything that ends up outside it. Search skips symlinks, hidden files and folders like `.git` and `.env`, and `node_modules` unless you name them directly.
 - **You Approve Every Change** Edits show a diff and commands are shown before they run. Nothing is applied until you confirm.
 - **Protected Files** The model cannot edit `go.mod`, `go.sum`, `main_test.go` or `system_prompt.md`. Other test files are not protected.
 - **Limits on Runaway Loops** A single turn stops after a fixed number of tool-call rounds, or after repeated failing tool calls
@@ -259,7 +259,7 @@ Each fixture under `bench/tasks` has its own `go.mod`, so `go build ./...` and `
 - Only the first tool call per assistant message is executed; extras are dropped
 - Creating a file uses `edit_file` with an empty old_text. An existing file is only changed when old_text matches exactly once, so a normal edit never truncates it.
 - An edit rewrites the whole file after you confirm, so changes made to the file while the confirmation is pending are overwritten.
-- `run_command` and file tools are jailed to the launch directory (lexically; see Model Safeguards).
+- `run_command` and file tools are jailed to the launch directory (see Model Safeguards).
 - Editing the repo's `system_prompt.md` won't affect users who already ran MetCode once
 - `/compact` only shows the summarizer the start and end of long tool results, so details from the middle of a large file are lost unless the model mentioned them(In the response to the user). File paths are kept, so the model can re-read the file if needed
 
