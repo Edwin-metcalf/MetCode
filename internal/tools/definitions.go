@@ -44,6 +44,31 @@ var All = []ollama.Tool{
 	{
 		Type: "function",
 		Function: ollama.ToolFunction{
+			Name:        "search_files",
+			Description: "search file contents for exact text and return each match as path:line: text. Use when you need to find where something is defined or used without reading every file. The pattern is plain text, not a regex.",
+			Parameters: ollama.Parameters{
+				Type:     "object",
+				Required: []string{"pattern"},
+				Properties: map[string]any{
+					"pattern": map[string]any{
+						"type":        "string",
+						"description": "the exact text to look for, for example 'func main' or 'listDirectoryHelper'. Matched literally, so do not use regex syntax.",
+					},
+					"path": map[string]any{
+						"type":        "string",
+						"description": "optional folder or file to search, relative to the current working directory. Example 'internal' or 'internal/tools/files.go'. Leave it out to search the whole project.",
+					},
+					"ignore_case": map[string]any{
+						"type":        "boolean",
+						"description": "optional, set to true to match regardless of upper or lower case. Defaults to false.",
+					},
+				},
+			},
+		},
+	},
+	{
+		Type: "function",
+		Function: ollama.ToolFunction{
 			// Two payload shapes share this tool because small models reach for
 			// both: old_text+new_text replaces a snippet, content replaces the
 			// whole file. content is never a snippet payload — applying a whole

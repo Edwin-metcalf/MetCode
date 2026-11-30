@@ -475,40 +475,63 @@ func resolveSafePath(root string, requestedPath string) (string, error) {
 	return filepath.Join(absRoot, relativePath), nil
 }
 
+// toolPath is an optional "path" argument after it has been checked against the
+// workspace root. requested is what the model sent ("" means root) and is what
+// error messages should show, abs is what to open on disk.
+type toolPath struct {
+	abs       string
+	requested string
+	info      fs.FileInfo
+}
+
+// resolveOptionalPath is the shared path handling for read-only tools that take
+// an optional path (list_directory, search_files). An empty path means root. On
+// failure it returns the tool reply to send back, which always starts with error.
+func resolveOptionalPath(call *ollama.ToolCall, root string) (toolPath, *ollama.Message) {
+	requested, state := stringArg(call.Function.Arguments, "path")
+	if state == argWrongType {
+		return toolPath{}, &ollama.Message{Role: "tool", Content: "error: path must be a string, for example 'internal/tools'"}
+	}
+
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return toolPath{}, &ollama.Message{Role: "tool", Content: fmt.Sprintf("error: resolving workspace root: %v", err)}
+	}
+	if requested != "" {
+		// same reason as run_command: filepath.Join would fold /etc into root/etc
+		// and quietly use the wrong thing, so reject rooted paths outright
+		if isRootedPath(requested) {
+			return toolPath{}, &ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s is an absolute path. Use a path relative to the current directory, or leave path out.", requested)}
+		}
+		abs, err = resolveSafePath(root, requested)
+		if err != nil {
+			msg := unsafePathError(root, requested, err)
+			return toolPath{}, &msg
+		}
+	}
+
+	info, err := os.Stat(abs)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return toolPath{}, &ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s does not exist. Call list_directory without a path to see what exists.", requested)}
+		}
+		return toolPath{}, &ollama.Message{Role: "tool", Content: fmt.Sprintf("error: reading %s: %v", requested, err)}
+	}
+	return toolPath{abs: abs, requested: requested, info: info}, nil
+}
+
 // listDirectoryHelper lists one level of a directory. path is optional; empty
 // lists root. Folders get a trailing "/" so the model knows what it can list next.
 func listDirectoryHelper(call *ollama.ToolCall, root string) ollama.Message {
-	requested, state := stringArg(call.Function.Arguments, "path")
-	if state == argWrongType {
-		return ollama.Message{Role: "tool", Content: "error: path must be a string, for example 'internal/tools'"}
+	target, failure := resolveOptionalPath(call, root)
+	if failure != nil {
+		return *failure
+	}
+	if !target.info.IsDir() {
+		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s is a file, not a directory. Use read_file to see what is in it.", target.requested)}
 	}
 
-	dir := root
-	if requested != "" {
-		// same reason as run_command: filepath.Join would fold /etc into root/etc
-		// and quietly list the wrong thing, so reject rooted paths outright
-		if isRootedPath(requested) {
-			return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s is an absolute path. Use a path relative to the current directory, or leave path out.", requested)}
-		}
-		resolved, err := resolveSafePath(root, requested)
-		if err != nil {
-			return unsafePathError(root, requested, err)
-		}
-		dir = resolved
-	}
-
-	info, err := os.Stat(dir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: directory %s does not exist. Call list_directory without a path to see what exists.", requested)}
-		}
-		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: reading directory: %v", err)}
-	}
-	if !info.IsDir() {
-		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s is a file, not a directory. Use read_file to see what is in it.", requested)}
-	}
-
-	dirSlice, err := os.ReadDir(dir)
+	dirSlice, err := os.ReadDir(target.abs)
 	if err != nil {
 		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: reading directory: %v", err)}
 	}

@@ -30,6 +30,8 @@ func Handle(call ollama.ToolCall, root string, currentPlan *[]plan.Item) ollama.
 		return listDirectoryHelper(&call, root)
 	case "read_file":
 		return readFileHelper(&call, root)
+	case "search_files":
+		return searchFilesHelper(&call, root)
 	case "edit_file":
 		return editFileHelper(&call, root)
 	case "run_command":

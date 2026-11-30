@@ -146,7 +146,7 @@ func TestListDirectoryHelper(t *testing.T) {
 		{"subdirectory", map[string]any{"path": "internal"}, "tools/"},
 		{"nested with trailing slash", map[string]any{"path": "internal/tools/"}, "files.go"},
 		{"empty directory", map[string]any{"path": "empty"}, "(directory is empty)"},
-		{"missing directory", map[string]any{"path": "nope"}, "error: directory nope does not exist. Call list_directory without a path to see what exists."},
+		{"missing directory", map[string]any{"path": "nope"}, "error: nope does not exist. Call list_directory without a path to see what exists."},
 		{"file not directory", map[string]any{"path": "main.go"}, "error: main.go is a file, not a directory. Use read_file to see what is in it."},
 		{"wrong type", map[string]any{"path": 3}, "error: path must be a string, for example 'internal/tools'"},
 	}
