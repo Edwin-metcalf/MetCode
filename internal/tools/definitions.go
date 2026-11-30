@@ -11,11 +11,16 @@ var All = []ollama.Tool{
 		Type: "function",
 		Function: ollama.ToolFunction{
 			Name:        "list_directory",
-			Description: "list all files in the current directory. Use when asked about directory content or when you need the name of files to then read them or edit them.",
+			Description: "list the files and folders in a directory. Folders end with '/'. Use when asked about directory content or when you need the name of files to then read them or edit them. To look inside a folder call it again with that folder as path.",
 			Parameters: ollama.Parameters{
-				Type:       "object",
-				Required:   []string{},
-				Properties: map[string]any{},
+				Type:     "object",
+				Required: []string{},
+				Properties: map[string]any{
+					"path": map[string]any{
+						"type":        "string",
+						"description": "optional folder to list, relative to the current working directory. Example 'internal' or 'internal/tools'. Leave it out to list the current directory.",
+					},
+				},
 			},
 		},
 	},

@@ -115,6 +115,64 @@ func TestEditFileValid(t *testing.T) {
 	}
 }
 
+func listCall(args map[string]any) *ollama.ToolCall {
+	return &ollama.ToolCall{
+		Function: ollama.CalledFunction{Name: "list_directory", Arguments: args},
+	}
+}
+
+func TestListDirectoryHelper(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "internal", "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"main.go", filepath.Join("internal", "tools", "files.go")} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tests := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"no args lists root", nil, "empty/ internal/ main.go"},
+		{"empty path lists root", map[string]any{"path": ""}, "empty/ internal/ main.go"},
+		{"dot lists root", map[string]any{"path": "."}, "empty/ internal/ main.go"},
+		{"subdirectory", map[string]any{"path": "internal"}, "tools/"},
+		{"nested with trailing slash", map[string]any{"path": "internal/tools/"}, "files.go"},
+		{"empty directory", map[string]any{"path": "empty"}, "(directory is empty)"},
+		{"missing directory", map[string]any{"path": "nope"}, "error: directory nope does not exist. Call list_directory without a path to see what exists."},
+		{"file not directory", map[string]any{"path": "main.go"}, "error: main.go is a file, not a directory. Use read_file to see what is in it."},
+		{"wrong type", map[string]any{"path": 3}, "error: path must be a string, for example 'internal/tools'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := listDirectoryHelper(listCall(tt.args), root)
+			if result.Role != "tool" {
+				t.Errorf("Role is not tool it is %v", result.Role)
+			}
+			if result.Content != tt.want {
+				t.Errorf("expected %q, got %q", tt.want, result.Content)
+			}
+		})
+	}
+}
+
+func TestListDirectoryHelper_RejectsEscapes(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{"../", "../../etc", "/etc", "/"} {
+		result := listDirectoryHelper(listCall(map[string]any{"path": p}), root)
+		if !strings.HasPrefix(result.Content, "error") {
+			t.Errorf("path %q: expected error but got %q", p, result.Content)
+		}
+	}
+}
+
 func TestReadFileHelper_PathEscapesRoot(t *testing.T) {
 	call := &ollama.ToolCall{
 		Function: ollama.CalledFunction{

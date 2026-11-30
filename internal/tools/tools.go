@@ -27,7 +27,7 @@ func Handle(call ollama.ToolCall, root string, currentPlan *[]plan.Item) ollama.
 	toolName := call.Function.Name
 	switch toolName {
 	case "list_directory":
-		return listDirectoryHelper(root)
+		return listDirectoryHelper(&call, root)
 	case "read_file":
 		return readFileHelper(&call, root)
 	case "edit_file":

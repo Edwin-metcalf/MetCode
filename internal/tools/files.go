@@ -475,22 +475,55 @@ func resolveSafePath(root string, requestedPath string) (string, error) {
 	return filepath.Join(absRoot, relativePath), nil
 }
 
-func listDirectoryHelper(root string) ollama.Message {
-	dirSlice, err := os.ReadDir(root)
-	var dirString string
+// listDirectoryHelper lists one level of a directory. path is optional; empty
+// lists root. Folders get a trailing "/" so the model knows what it can list next.
+func listDirectoryHelper(call *ollama.ToolCall, root string) ollama.Message {
+	requested, state := stringArg(call.Function.Arguments, "path")
+	if state == argWrongType {
+		return ollama.Message{Role: "tool", Content: "error: path must be a string, for example 'internal/tools'"}
+	}
 
+	dir := root
+	if requested != "" {
+		// same reason as run_command: filepath.Join would fold /etc into root/etc
+		// and quietly list the wrong thing, so reject rooted paths outright
+		if isRootedPath(requested) {
+			return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s is an absolute path. Use a path relative to the current directory, or leave path out.", requested)}
+		}
+		resolved, err := resolveSafePath(root, requested)
+		if err != nil {
+			return unsafePathError(root, requested, err)
+		}
+		dir = resolved
+	}
+
+	info, err := os.Stat(dir)
 	if err != nil {
-		return ollama.Message{Role: "tool", Content: "error: reading directory"}
+		if errors.Is(err, fs.ErrNotExist) {
+			return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: directory %s does not exist. Call list_directory without a path to see what exists.", requested)}
+		}
+		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: reading directory: %v", err)}
+	}
+	if !info.IsDir() {
+		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s is a file, not a directory. Use read_file to see what is in it.", requested)}
 	}
 
+	dirSlice, err := os.ReadDir(dir)
+	if err != nil {
+		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: reading directory: %v", err)}
+	}
+	if len(dirSlice) == 0 {
+		return ollama.Message{Role: "tool", Content: "(directory is empty)"}
+	}
+
+	names := make([]string, 0, len(dirSlice))
 	for _, val := range dirSlice {
-		dirString = dirString + " " + val.Name()
+		name := val.Name()
+		if val.IsDir() {
+			name += "/"
+		}
+		names = append(names, name)
 	}
 
-	ldMessage := ollama.Message{
-		Role:    "tool",
-		Content: dirString,
-		// what do do with the tool calls?,
-	}
-	return ldMessage
+	return ollama.Message{Role: "tool", Content: strings.Join(names, " ")}
 }
