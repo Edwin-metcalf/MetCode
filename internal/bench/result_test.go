@@ -160,7 +160,8 @@ var (
 	readAddArgs    = map[string]any{"path": "add.go"}
 	readMissedArgs = map[string]any{"path": "does-not-exist.go"}
 	fixAddArgs     = map[string]any{"path": "add.go", "old_text": "a - b", "new_text": "a + b"}
-	runArgs        = map[string]any{"command": "go", "arguments": []any{"test", "./..."}}
+	// not the test command, which bench now approves; see TestRun_ApprovesOnlyTestCommands
+	runArgs = map[string]any{"command": "go", "arguments": []any{"build", "./..."}}
 )
 
 // ---------- summarize ----------
@@ -247,7 +248,7 @@ func TestResultJSONKeys(t *testing.T) {
 	want := []string{
 		"task", "model", "run_index", "num_ctx", "temperature", "seed", "prompt_hash", "git_commit", "ollama_version",
 		"passed", "no_tools", "tampered", "ended", "edit_applied", "final_reply", "transcript",
-		"tool_calls", "tool_errors", "unnecessary_calls", "declined_commands", "grade_output",
+		"tool_calls", "tool_errors", "unnecessary_calls", "approved_commands", "declined_commands", "grade_output",
 		"rounds", "nudges", "recovered", "verify_attempts", "verify_passed", "verify_ms",
 		"prompt_tokens", "output_tokens", "wall_ms", "load_ms", "prefill_ms", "gen_ms",
 	}
@@ -267,7 +268,7 @@ func TestResultJSONRoundTrip(t *testing.T) {
 		PromptHash: "h", GitCommit: "g", OllamaVersion: "0.5.1",
 		Passed: true, NoTools: true, Tampered: true, Ended: "max_rounds", EditApplied: true,
 		ToolCalls: map[string]int{"read_file": 3}, ToolErrors: map[string]int{"edit_file": 1},
-		UnnecessaryCalls: 4, DeclinedCommands: 5,
+		UnnecessaryCalls: 4, ApprovedCommands: 15, DeclinedCommands: 5,
 		Rounds: 6, Nudges: 13, PromptTokens: 7, OutputTokens: 8, WallMS: 9,
 		VerifyAttempts: 2, VerifyPassed: true, VerifyMS: 14,
 		LoadMS: 10, PrefillMS: 11, GenMS: 12,
@@ -418,14 +419,76 @@ func TestRun_SendsModelSystemPromptAndTask(t *testing.T) {
 	}
 }
 
+func TestIsTestCommand(t *testing.T) {
+	goTest := []string{"go", "test", "-timeout", "60s", "./..."}
+	cases := []struct {
+		name    string
+		testCmd []string
+		argv    []string
+		want    bool
+	}{
+		{"exact test_cmd", goTest, goTest, true},
+		{"what models send, no -timeout", goTest, []string{"go", "test", "./..."}, true},
+		{"one test by name", goTest, []string{"go", "test", "-run", "TestClamp", "./..."}, true},
+		{"bare go test", goTest, []string{"go", "test"}, true},
+		{"other go subcommand", goTest, []string{"go", "build", "./..."}, false},
+		{"only the binary", goTest, []string{"go"}, false},
+		{"grep", goTest, []string{"grep", "-r", "shipping", "."}, false},
+		{"empty argv", goTest, nil, false},
+		{"no test_cmd (no_tools task)", nil, []string{"go", "test", "./..."}, false},
+		{"one word test_cmd", []string{"make"}, []string{"make", "test"}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := isTestCommand(c.testCmd, c.argv); got != c.want {
+				t.Errorf("isTestCommand(%q, %q) = %v, want %v", c.testCmd, c.argv, got, c.want)
+			}
+		})
+	}
+}
+
+// A model that runs the tests should see their output, and anything else stays
+// declined, the way a user approving only test runs would answer.
+func TestRun_ApprovesOnlyTestCommands(t *testing.T) {
+	task, _ := newAddWorkspace(t)
+	srv := newFakeOllama(t,
+		toolReply("run_command", map[string]any{"command": "go", "arguments": []any{"test", "./..."}}),
+		toolReply("run_command", map[string]any{"command": "ls", "arguments": []any{"-la"}}),
+		textReply("done"),
+	)
+
+	res := runTask(t, task, srv)
+
+	if res.ApprovedCommands != 1 || res.DeclinedCommands != 1 {
+		t.Errorf("approved/declined = %d/%d, want 1/1", res.ApprovedCommands, res.DeclinedCommands)
+	}
+	var results []string
+	for _, m := range res.Transcript {
+		if m.Role == "tool" {
+			results = append(results, m.Content)
+		}
+	}
+	if len(results) != 2 {
+		t.Fatalf("want 2 tool results, got %d: %q", len(results), results)
+	}
+	// the fixture's Add subtracts, so the approved go test must fail and show why
+	if !strings.Contains(results[0], "FAIL") {
+		t.Errorf("go test result should carry the failing output, got %q", results[0])
+	}
+	if results[1] != "command canceled by user" {
+		t.Errorf("ls should be declined, got %q", results[1])
+	}
+}
+
 func TestRun_RestoresApproveAndCleansWorkspace(t *testing.T) {
 	task, _ := newAddWorkspace(t)
 	srv := newFakeOllama(t, textReply("ok"))
 
-	called := false
-	old := tools.Approve
+	called, commandCalled := false, false
+	old, oldCommand := tools.Approve, tools.ApproveCommand
 	tools.Approve = func(string) bool { called = true; return true }
-	defer func() { tools.Approve = old }()
+	tools.ApproveCommand = func(string, []string) bool { commandCalled = true; return true }
+	defer func() { tools.Approve, tools.ApproveCommand = old, oldCommand }()
 
 	before := workspaceCount()
 	runTask(t, task, srv)
@@ -437,6 +500,10 @@ func TestRun_RestoresApproveAndCleansWorkspace(t *testing.T) {
 	tools.Approve("edit")
 	if !called {
 		t.Error("Run did not restore tools.Approve")
+	}
+	tools.ApproveCommand("", nil)
+	if !commandCalled {
+		t.Error("Run did not restore tools.ApproveCommand")
 	}
 }
 

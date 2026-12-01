@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Edwin-metcalf/MetCode/internal/agent"
@@ -54,6 +55,7 @@ type Result struct {
 	ToolCalls        map[string]int `json:"tool_calls"`
 	ToolErrors       map[string]int `json:"tool_errors"`
 	UnnecessaryCalls int            `json:"unnecessary_calls"`
+	ApprovedCommands int            `json:"approved_commands"` //run_command calls that matched the task's test command
 	DeclinedCommands int            `json:"declined_commands"`
 	GradeOutput      string         `json:"grade_output"`
 
@@ -179,17 +181,22 @@ func Run(task Task, cfg Config) (Result, error) {
 	}
 	defer cleanup()
 
-	declined := 0
-	old := tools.Approve
-	tools.Approve = func(kind string) bool {
-		if kind == "command" {
-			declined += 1
-			return false
+	// edits land in the throwaway workspace, so they are always approved.
+	// Commands act like a user who says yes to running the task's tests and no
+	// to everything else.
+	approved, declined := 0, 0
+	oldApprove, oldApproveCommand := tools.Approve, tools.ApproveCommand
+	tools.Approve = func(kind string) bool { return kind != "command" }
+	tools.ApproveCommand = func(dir string, argv []string) bool {
+		if isTestCommand(task.TestCmd, argv) {
+			approved += 1
+			return true
 		}
-		return true
+		declined += 1
+		return false
 	}
 
-	defer func() { tools.Approve = old }()
+	defer func() { tools.Approve, tools.ApproveCommand = oldApprove, oldApproveCommand }()
 
 	oldQuiet := tools.Quiet
 	tools.Quiet = true
@@ -261,7 +268,7 @@ func Run(task Task, cfg Config) (Result, error) {
 		Passed: grade.Passed, NoTools: task.NoTools, Tampered: grade.Tampered, Ended: ended, EditApplied: edited,
 		FinalReply: reply, Transcript: history[1:],
 		ToolCalls: calls, ToolErrors: errs,
-		UnnecessaryCalls: unnecessary, DeclinedCommands: declined, GradeOutput: grade.Output,
+		UnnecessaryCalls: unnecessary, ApprovedCommands: approved, DeclinedCommands: declined, GradeOutput: grade.Output,
 		Rounds: stats.Rounds, Nudges: stats.Nudges, Recovered: stats.Recovered,
 		VerifyAttempts: stats.VerifyAttempts, VerifyPassed: stats.VerifyPassed,
 		VerifyMS:     stats.VerifyMS.Milliseconds(),
@@ -272,4 +279,15 @@ func Run(task Task, cfg Config) (Result, error) {
 		GenMS:     stats.GenTime.Milliseconds(),
 	}, nil
 
+}
+
+// isTestCommand reports whether argv runs the task's tests: the same first two
+// words as test_cmd ("go test"), with any arguments after that. Exact matching
+// would decline what models actually send, since none of them add -timeout.
+func isTestCommand(testCmd []string, argv []string) bool {
+	n := min(2, len(testCmd))
+	if n == 0 || len(argv) < n {
+		return false
+	}
+	return slices.Equal(argv[:n], testCmd[:n])
 }

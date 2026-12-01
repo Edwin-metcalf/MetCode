@@ -63,13 +63,22 @@ func runCommandHelper(call *ollama.ToolCall, root string) ollama.Message {
 	printLoud("------------------------------")
 	printLoud("Run this command? (y/n)")
 
-	if !Approve("command") {
+	if !ApproveCommand(dir, append([]string{command}, arguments...)) {
 		return ollama.Message{Role: "tool", Content: "command canceled by user"}
 	}
-	cmd := exec.Command(command, arguments...)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, command, arguments...)
 	cmd.Dir = dir
+	cmd.WaitDelay = commandWaitDelay
 
 	output, err := cmd.CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ollama.Message{
+			Role:    "tool",
+			Content: fmt.Sprintf("error: command timed out after %v and was stopped. It may be stuck in a loop. \nOutput so far: %s", commandTimeout, output),
+		}
+	}
 	if err != nil {
 		return ollama.Message{
 			Role:    "tool",

@@ -43,6 +43,40 @@ func TestApprove_RunCommandAsksWithCommandKind(t *testing.T) {
 	}
 }
 
+// bench decides from argv, so ApproveCommand must get the full command line and
+// the directory it would run in.
+func TestApproveCommand_GetsArgvAndDir(t *testing.T) {
+	old := ApproveCommand
+	t.Cleanup(func() { ApproveCommand = old })
+	var gotDir string
+	var gotArgv []string
+	ApproveCommand = func(dir string, argv []string) bool {
+		gotDir, gotArgv = dir, argv
+		return false
+	}
+
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	call := &ollama.ToolCall{Function: ollama.CalledFunction{
+		Name:      "run_command",
+		Arguments: map[string]any{"command": "go", "arguments": []any{"test", "./..."}, "path": "sub"},
+	}}
+
+	result := runCommandHelper(call, root)
+
+	if want := []string{"go", "test", "./..."}; strings.Join(gotArgv, " ") != strings.Join(want, " ") {
+		t.Errorf("argv = %q, want %q", gotArgv, want)
+	}
+	if filepath.Base(gotDir) != "sub" {
+		t.Errorf("dir = %q, want it to end in sub", gotDir)
+	}
+	if result.Content != "command canceled by user" {
+		t.Errorf("a declined command should say so, got %q", result.Content)
+	}
+}
+
 func TestApprove_EditFileAsksWithEditKind(t *testing.T) {
 	kinds := recordApprove(t, true)
 
