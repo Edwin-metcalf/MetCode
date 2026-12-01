@@ -1,13 +1,29 @@
 package tools
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Edwin-metcalf/MetCode/internal/ollama"
 )
+
+// commandTimeout stops a command that hangs (a broken loop under go test) so it
+// cannot freeze MetCode or a bench run. A var so tests can shorten it.
+var commandTimeout = 2 * time.Minute
+
+// commandWaitDelay is how long to wait for output pipes after the kill. A child
+// the command started (go test runs a test binary) can hold them open, and
+// without this the read would block until that child exits on its own.
+var commandWaitDelay = 5 * time.Second
+
+// ApproveCommand decides whether run_command may run argv in dir. The CLI keeps
+// the default (ask the user); bench replaces it to approve only test runs.
+var ApproveCommand = func(dir string, argv []string) bool { return Approve("command") }
 
 func runCommandHelper(call *ollama.ToolCall, root string) ollama.Message {
 	command, ok := call.Function.Arguments["command"].(string)

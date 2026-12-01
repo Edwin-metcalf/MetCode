@@ -260,6 +260,7 @@ Each fixture under `bench/tasks` has its own `go.mod`, so `go build ./...` and `
 - Creating a file uses `edit_file` with an empty old_text. An existing file is only changed when old_text matches exactly once, so a normal edit never truncates it.
 - An edit rewrites the whole file after you confirm, so changes made to the file while the confirmation is pending are overwritten.
 - `run_command` and file tools are jailed to the launch directory (see Model Safeguards).
+- `run_command` stops a command after 2 minutes. Only the command itself is killed: a process it started (like the test binary under `go test`) can keep running until it exits on its own.
 - Editing the repo's `system_prompt.md` won't affect users who already ran MetCode once
 - `/compact` only shows the summarizer the start and end of long tool results, so details from the middle of a large file are lost unless the model mentioned them(In the response to the user). File paths are kept, so the model can re-read the file if needed
 
