@@ -21,6 +21,11 @@ func (c *CLI) handleCommand(command string, history *[]ollama.Message) {
 		c.Agent.Verify = nil
 		c.VerifyCommand = nil
 		fmt.Println("verification disabled")
+		// run_tests falls back to what the project files say, asking first again
+		detected, marker := verify.Detect(c.Agent.Root)
+		c.Agent.SetTestCommand(detected, false)
+		c.TestsFrom = marker
+		c.showTests()
 		return
 	}
 	if strings.HasPrefix(command, "/verify ") {
@@ -64,7 +69,7 @@ func (c *CLI) handleCommand(command string, history *[]ollama.Message) {
 	- /compact - compacts the current conversation into a smaller summary
 	- /load - Load a past conversation
 	- /save - Save the current conversation to a new conversation or an old one
-	- /verify <command...> - Run a command after edits; /verify off disables it
+	- /verify <command...> - Run a command after edits and use it for run_tests; /verify off disables it
 			`)
 	default:
 		fmt.Println("That is not a command I currently have try /help")
@@ -79,7 +84,23 @@ func (c *CLI) setVerify(value string) {
 	}
 	c.Agent.Verify = verify.Runner{Command: parts}.Run
 	c.VerifyCommand = parts
+	c.Agent.SetTestCommand(parts, true)
+	c.TestsFrom = "/verify"
 	fmt.Println("verification set to:", strings.Join(parts, " "))
+}
+
+// showTests prints what run_tests will run, or that it is off, and why.
+func (c *CLI) showTests() {
+	cmd := c.Agent.TestCommand()
+	if len(cmd) == 0 {
+		fmt.Println("tests: no test command found; set one with /verify <command> to let the model run tests")
+		return
+	}
+	note := "will ask before the first run"
+	if c.TestsFrom == "--verify" || c.TestsFrom == "/verify" {
+		note = "set by you, runs without asking"
+	}
+	fmt.Printf("tests: %s (from %s, %s)\n", strings.Join(cmd, " "), c.TestsFrom, note)
 }
 
 func (c *CLI) showVerify() {

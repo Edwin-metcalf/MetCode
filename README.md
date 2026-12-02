@@ -56,6 +56,7 @@ Sections of MetCode are featured in the XERJ corpus.
 - **File Tools** List directories, read files, search file contents, create files or edit files, all sandboxed to the directory metcode is launched from
 - **Robust Tool Calls** Recovers many tool calls that small models write as plain text, so a model that fumbles the format still gets the work done
 - **Command Execution** Can run shell commands in your directory
+- **Running Tests** The model can run your tests and read the failures. MetCode picks the command from your project (`go.mod`, `Cargo.toml`, a `package.json` test script, pytest config, or a Makefile `test:` target) and asks once per session before the first run; `/verify <command>` sets it yourself
 - **Confirmation Before Changes** Every edit and command execution shows a diff and only completes after user input
 - **Planning** for multi step tasks the model can write and update a plan as it works
 - **Customizable system Prompt** Edit '~/.metcode/system_prompt.md' to change MetCode's behavior across all projects
@@ -209,6 +210,7 @@ Type any of these at the prompt (not sent to the model):
 | `/load`         | Lists saved conversations and lets you pick one to resume                               |
 | `/clear`        | Clears the current conversation and the current plan, keeping only the system prompt    |
 | `/compact`      | Summarizes the conversation to free up context (keeps file paths, decisions, errors)    |
+| `/verify <cmd>` | Runs `<cmd>` after every edit and lets the model run it as its tests without asking. `/verify off` turns that off and goes back to the detected command, `/verify` shows the current one |
 
 ---
 

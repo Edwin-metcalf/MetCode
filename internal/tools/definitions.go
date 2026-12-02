@@ -131,6 +131,20 @@ var All = []ollama.Tool{
 	{
 		Type: "function",
 		Function: ollama.ToolFunction{
+			// run by the agent, not Handle: only the agent knows the session's
+			// test command, and it leaves this tool out when there is none
+			Name:        "run_tests",
+			Description: "Run the project's tests and return the results. Use it to see which tests fail before fixing code, and after an edit to check the fix. Takes no arguments.",
+			Parameters: ollama.Parameters{
+				Type:       "object",
+				Required:   []string{},
+				Properties: map[string]any{},
+			},
+		},
+	},
+	{
+		Type: "function",
+		Function: ollama.ToolFunction{
 			Name:        "create_plan",
 			Description: "create a plan to keep you organized with task descriptions and their status which could be pending, in_progress, or done",
 			Parameters: ollama.Parameters{

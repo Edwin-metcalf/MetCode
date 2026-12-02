@@ -212,6 +212,9 @@ func Run(task Task, cfg Config) (Result, error) {
 	// nothing to verify, and VerifyReport stays nil so the bench stays quiet.
 	if task.TestCmd != nil && !task.NoTools {
 		a.Verify = verifyRunner(task).Run
+		// run_tests runs the grading command, so what the model sees matches
+		// the grade. Approved like a user who set it with --verify.
+		a.SetTestCommand(task.TestCmd, true)
 	}
 
 	sys := prompt.Default()

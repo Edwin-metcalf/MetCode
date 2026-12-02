@@ -19,7 +19,15 @@ type Result struct {
 	Output   string
 	Duration time.Duration
 	Err      error
+	// TimedOut is set when the command was stopped at the timeout. Passed is
+	// false then too; this tells a hang apart from a normal failure.
+	TimedOut bool
 }
+
+// waitDelay is how long to wait for output pipes after a timeout kill. go test
+// runs a separate test binary that keeps them open after the go command dies.
+// A var so tests can shorten it.
+var waitDelay = 5 * time.Second
 
 type Runner struct {
 	Command   []string
@@ -51,6 +59,7 @@ func (r Runner) Run(workdir string) Result {
 
 	cmd := exec.CommandContext(ctx, r.Command[0], r.Command[1:]...)
 	cmd.Dir = workdir
+	cmd.WaitDelay = waitDelay
 	out, err := cmd.CombinedOutput()
 
 	res := Result{Command: r.Command, Output: clip(string(out), maxOutput), Duration: time.Since(start)}
@@ -59,7 +68,9 @@ func (r Runner) Run(workdir string) Result {
 	switch {
 	case err == nil:
 		res.Passed = true
-	case ctx.Err() == context.DeadlineExceeded, errors.As(err, &exitErr):
+	case ctx.Err() == context.DeadlineExceeded:
+		res.TimedOut = true
+	case errors.As(err, &exitErr):
 	default:
 		res.Err = err
 	}

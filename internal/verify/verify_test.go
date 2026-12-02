@@ -43,6 +43,37 @@ func TestRunnerTimeout(t *testing.T) {
 	if res.Passed {
 		t.Error("want fail")
 	}
+	if !res.TimedOut {
+		t.Error("want TimedOut")
+	}
+}
+
+func TestRunnerFailIsNotTimeout(t *testing.T) {
+	res := Runner{Command: []string{"sh", "-c", "exit 1"}}.Run(t.TempDir())
+	if res.Passed || res.TimedOut {
+		t.Errorf("a plain failure should be Passed=false TimedOut=false, got %+v", res)
+	}
+}
+
+// a child that outlives the killed command keeps the output pipe open; the run
+// must still come back shortly after the timeout instead of waiting for it
+func TestRunnerTimeoutWithChildHoldingPipe(t *testing.T) {
+	old := waitDelay
+	waitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { waitDelay = old })
+
+	start := time.Now()
+	res := Runner{
+		Command: []string{"sh", "-c", "sleep 30; :"},
+		Timeout: 100 * time.Millisecond,
+	}.Run(t.TempDir())
+
+	if !res.TimedOut {
+		t.Errorf("want TimedOut, got %+v", res)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("took %v, the child kept the run blocked", took)
+	}
 }
 
 func TestRunnerStartError(t *testing.T) {

@@ -46,6 +46,13 @@ type Agent struct {
 	VerifyReport func(verify.Result, bool)
 	// Seed is sent on every request so a run can be repeated; 0 means random.
 	Seed int
+
+	// run_tests state, set through SetTestCommand (see runtests.go). Separate
+	// from Verify: offering the tool and auto-checking after edits are two
+	// different opt-ins.
+	testCommand   []string
+	testsApproved bool
+	testsDeclined bool
 }
 
 type TurnStats struct {
@@ -139,6 +146,7 @@ func (a *Agent) chat(history []ollama.Message, noToolsFlag bool) (ollama.ChatRes
 		defer stop()
 	}
 	req := BuildChatRequest(history, a.Model)
+	req.Tools = a.requestTools()
 	if noToolsFlag {
 		req = BuildChatRequestNoTools(history, a.Model)
 	}
@@ -216,8 +224,11 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 			allFailed := true
 
 			for _, call := range resp.Message.ToolCalls {
-				result, refused := a.refuseTestEdit(call)
-				if !refused {
+				result, handled := a.refuseTestEdit(call)
+				if !handled {
+					result, handled = a.handleRunTests(call)
+				}
+				if !handled {
 					result = tools.Handle(call, a.Root, &a.Plan)
 				}
 

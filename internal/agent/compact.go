@@ -50,11 +50,17 @@ const (
 )
 
 func trimMiddle(s string) string {
-	if len(s) <= maxToolText {
+	return trimMiddleN(s, maxToolText, trimKeep)
+}
+
+// trimMiddleN keeps the first and last keep bytes of s once it is longer than
+// max. run_tests uses it with its own limits.
+func trimMiddleN(s string, max, keep int) string {
+	if len(s) <= max {
 		return s
 	}
 
-	head, tail := trimKeep, len(s)-trimKeep
+	head, tail := keep, len(s)-keep
 
 	for head > 0 && !utf8.RuneStart(s[head]) {
 		head--

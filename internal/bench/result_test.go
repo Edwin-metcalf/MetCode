@@ -480,6 +480,32 @@ func TestRun_ApprovesOnlyTestCommands(t *testing.T) {
 	}
 }
 
+// run_tests in the bench runs the task's own test_cmd, and failing tests are
+// output for the model, not a tool error in the row.
+func TestRun_RunTestsUsesTaskCommand(t *testing.T) {
+	task, _ := newAddWorkspace(t)
+	srv := newFakeOllama(t, toolReply("run_tests", map[string]any{}), textReply("done"))
+
+	res := runTask(t, task, srv)
+
+	if res.ToolCalls["run_tests"] != 1 {
+		t.Errorf("ToolCalls = %v", res.ToolCalls)
+	}
+	if res.ToolErrors["run_tests"] != 0 {
+		t.Errorf("failing tests are not a tool error, got %v", res.ToolErrors)
+	}
+	var result string
+	for _, m := range res.Transcript {
+		if m.Role == "tool" {
+			result = m.Content
+		}
+	}
+	// the fixture's Add subtracts, so the run must fail and show why
+	if !strings.HasPrefix(result, "Tests failed. Output:") || !strings.Contains(result, "FAIL") {
+		t.Errorf("run_tests result = %q", result)
+	}
+}
+
 func TestRun_RestoresApproveAndCleansWorkspace(t *testing.T) {
 	task, _ := newAddWorkspace(t)
 	srv := newFakeOllama(t, textReply("ok"))

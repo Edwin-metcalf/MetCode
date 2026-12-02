@@ -28,6 +28,9 @@ type CLI struct {
 	SystemPrompt  ollama.Message
 	Conversation  string
 	VerifyCommand []string
+	// TestsFrom says where run_tests got its command (a file like go.mod, or
+	// --verify / /verify), so the welcome line can say why.
+	TestsFrom string
 }
 
 func New(a *agent.Agent, systemPrompt string) *CLI {
@@ -83,6 +86,7 @@ func printVerifyOutput(output string) {
 func (c *CLI) Run() {
 	fmt.Println(banner)
 	fmt.Println("Welcome to MetCode")
+	c.showTests()
 
 	c.Agent.Model = c.chooseModel()
 

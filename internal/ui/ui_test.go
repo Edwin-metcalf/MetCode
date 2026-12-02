@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +88,42 @@ func TestHandleCommand_VerifySetShowOff(t *testing.T) {
 	}
 	if c.Agent.Verify != nil || c.VerifyCommand != nil {
 		t.Error("verification should be disabled")
+	}
+}
+
+// /verify also sets what run_tests runs; /verify off falls back to detection.
+func TestHandleCommand_VerifySetsTestCommand(t *testing.T) {
+	c := newTestCLI("", "")
+	c.Agent.Root = t.TempDir()
+	if err := os.WriteFile(filepath.Join(c.Agent.Root, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	history := []ollama.Message{c.SystemPrompt}
+
+	out := captureStdout(t, func() { c.handleCommand("/verify make check", &history) })
+	if want := []string{"make", "check"}; !slices.Equal(c.Agent.TestCommand(), want) {
+		t.Errorf("TestCommand = %q, want %q", c.Agent.TestCommand(), want)
+	}
+	if c.TestsFrom != "/verify" {
+		t.Errorf("TestsFrom = %q, want /verify (output %q)", c.TestsFrom, out)
+	}
+
+	out = captureStdout(t, func() { c.handleCommand("/verify off", &history) })
+	if want := []string{"go", "test", "./..."}; !slices.Equal(c.Agent.TestCommand(), want) {
+		t.Errorf("after off TestCommand = %q, want the detected %q", c.Agent.TestCommand(), want)
+	}
+	if !strings.Contains(out, "tests: go test ./... (from go.mod, will ask before the first run)") {
+		t.Errorf("off output = %q", out)
+	}
+}
+
+func TestShowTests_NoCommand(t *testing.T) {
+	c := newTestCLI("", "")
+
+	out := captureStdout(t, c.showTests)
+
+	if !strings.Contains(out, "no test command found") {
+		t.Errorf("got %q", out)
 	}
 }
 

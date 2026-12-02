@@ -75,6 +75,10 @@ You have to touch **three places** or the model will never see your change:
    `*ollama.ToolCall`. Read-only tools with an optional `path` (`list_directory`,
    `search_files`) share `resolveOptionalPath` in `files.go`.
 
+One exception: `run_tests` is in `tools.All` but the agent answers it, not `Handle`
+(`internal/agent/runtests.go`), because only the agent knows the session's test command. The
+agent leaves it out of requests when there is no test command.
+
 **Hard contract:** every handler must return an `ollama.Message` with `Role: "tool"`, and every
 failure must have a `Content` that starts with the literal string `error`. The runaway-loop
 guard in `internal/agent/agent.go` detects failures purely with

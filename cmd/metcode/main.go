@@ -185,6 +185,16 @@ func main() {
 
 	cli := ui.New(a, sysContent)
 	cli.VerifyCommand = verifyCommand
+	// a command the user configured runs without asking; a detected one asks
+	// once per session the first time the model calls run_tests
+	if verifyCommand != nil {
+		a.SetTestCommand(verifyCommand, true)
+		cli.TestsFrom = "--verify"
+	} else {
+		detected, marker := verify.Detect(workingDir)
+		a.SetTestCommand(detected, false)
+		cli.TestsFrom = marker
+	}
 	cli.Run()
 
 }
