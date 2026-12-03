@@ -45,7 +45,7 @@ A few flags worth knowing:
 | flag | default | what it does |
 |---|---|---|
 | `-models` | required | comma separated list, run in the order given |
-| `-task` | all tasks | run just one task by folder name |
+| `-task` | all tasks | comma-separated task folder names, run in that order into one results file (for example `-task four-bugs,free-shipping-deep`) |
 | `-n` | 1 | repeats per model and task |
 | `-host` | `OLLAMA_HOST`, then `localhost:11434` | where the server is |
 | `-out` | `bench/results/<timestamp>-<short commit>.jsonl` | results file. Never overwrites: it opens with `O_EXCL` |
