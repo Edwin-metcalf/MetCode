@@ -112,6 +112,12 @@ func Chat(req ChatRequest, host string) (ChatResponse, error) {
 
 	resp, err := Client.Post(url, "application/json", body)
 	if err != nil {
+		// a failed dial means the server was never reached, even when the dial
+		// itself timed out, so it is unreachable rather than a slow answer
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return ChatResponse{}, fmt.Errorf("%w: %s: %v", ErrUnreachable, url, err)
+		}
 		var netErr net.Error
 		if errors.As(err, &netErr) && netErr.Timeout() {
 			return ChatResponse{}, fmt.Errorf("%w: %s: %v", ErrTimeout, url, err)

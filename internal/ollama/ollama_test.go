@@ -1,11 +1,14 @@
 package ollama
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 )
@@ -102,6 +105,25 @@ func TestChat_ClassifiesTransportFailures(t *testing.T) {
 		_, err := Chat(ChatRequest{}, url)
 		if !errors.Is(err, ErrUnreachable) {
 			t.Errorf("err = %v, want ErrUnreachable", err)
+		}
+	})
+
+	t.Run("dial timeout", func(t *testing.T) {
+		// the connection never opens and the dial gives up: still unreachable
+		old := Client
+		Client = &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return nil, &net.OpError{Op: "dial", Net: network, Err: os.ErrDeadlineExceeded}
+			},
+		}}
+		t.Cleanup(func() { Client = old })
+
+		_, err := Chat(ChatRequest{}, "http://10.255.255.1:11434")
+		if !errors.Is(err, ErrUnreachable) {
+			t.Errorf("err = %v, want ErrUnreachable", err)
+		}
+		if errors.Is(err, ErrTimeout) {
+			t.Errorf("err = %v, must not be ErrTimeout", err)
 		}
 	})
 
