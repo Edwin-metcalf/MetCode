@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Edwin-metcalf/MetCode/internal/ollama"
+	"github.com/Edwin-metcalf/MetCode/internal/tools"
 )
 
 // function desgined to take a ollama.message slice and return a string of its conent summarized
@@ -50,25 +50,7 @@ const (
 )
 
 func trimMiddle(s string) string {
-	return trimMiddleN(s, maxToolText, trimKeep)
-}
-
-// trimMiddleN keeps the first and last keep bytes of s once it is longer than
-// max. run_tests uses it with its own limits.
-func trimMiddleN(s string, max, keep int) string {
-	if len(s) <= max {
-		return s
-	}
-
-	head, tail := keep, len(s)-keep
-
-	for head > 0 && !utf8.RuneStart(s[head]) {
-		head--
-	}
-	for tail < len(s) && !utf8.RuneStart(s[tail]) {
-		tail++
-	}
-	return s[:head] + "\n...[truncated]...\n" + s[tail:]
+	return tools.TrimMiddle(s, maxToolText, trimKeep)
 }
 
 // dont need to see all the conversation, lets build a custom transcript with the more important information
