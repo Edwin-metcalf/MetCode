@@ -70,6 +70,7 @@ func (c *CLI) handleCommand(command string, history *[]ollama.Message) {
 	- /load - Load a past conversation
 	- /save - Save the current conversation to a new conversation or an old one
 	- /verify <command...> - Run a command after edits and use it for run_tests; /verify off disables it
+	- /exit or /quit - Leave MetCode, same as typing exit or quit
 			`)
 	default:
 		fmt.Println("That is not a command I currently have try /help")

@@ -53,6 +53,11 @@ type Agent struct {
 	testCommand   []string
 	testsApproved bool
 	testsDeclined bool
+	// per-turn: has a test run happened, did it pass, and could the code have
+	// changed since. Reset by resetTestRuns at the start of every turn.
+	testsRan          bool
+	lastTestsPassed   bool
+	changedSinceTests bool
 }
 
 type TurnStats struct {
@@ -191,6 +196,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 	//turns user input to history and runs the model tool loop until we have an anser without a tool call
 
 	*history = append(*history, ollama.Message{Role: "user", Content: userInput})
+	a.resetTestRuns()
 
 	resp, err := a.chat(*history, false)
 	if err != nil {
@@ -231,6 +237,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 				if !handled {
 					result = tools.Handle(call, a.Root, &a.Plan)
 				}
+				a.noteToolResult(call, result)
 
 				if !strings.HasPrefix(result.Content, "error") {
 					allFailed = false
@@ -273,6 +280,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 			pendingVerify = false
 
 			res := a.Verify(a.Root)
+			a.recordVerifyRun(res)
 			final := verifyAttempts >= maxVerifyAttempts
 			stats.VerifyAttempts++
 			stats.VerifyMS += res.Duration

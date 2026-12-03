@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -142,6 +144,7 @@ func TestRunTests_DetectedCommandAsksOnce(t *testing.T) {
 	a.SetTestCommand(shCommand(t, "exit 0"), false)
 
 	first := a.runTests()
+	a.resetTestRuns() // approval is per session, so it must survive a new turn
 	second := a.runTests()
 
 	if first.Content != "All tests passed." || second.Content != "All tests passed." {
@@ -213,18 +216,49 @@ func recordingOllama(t *testing.T, replies ...ollama.ChatResponse) (string, *[]o
 	return srv.URL, &reqs
 }
 
-// End to end: the model calls run_tests, sees the failure, and the turn goes on
-// without the failing tests counting as a tool error.
+// countingTests is a failing test command that appends a line to runs.log in
+// root every time it really runs, so a test can tell a run from a skipped one.
+func countingTests(t *testing.T) []string {
+	return shCommand(t, "echo run >> runs.log; echo '--- FAIL: TestClamp'; exit 1")
+}
+
+func realRuns(t *testing.T, root string) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, "runs.log"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "run\n")
+}
+
+// toolResults is every tool result in history. toolReply gives the model's
+// call message Role "tool" too, so a result is a tool message without calls.
+func toolResults(history []ollama.Message) []string {
+	var out []string
+	for _, m := range history {
+		if m.Role == "tool" && len(m.ToolCalls) == 0 {
+			out = append(out, m.Content)
+		}
+	}
+	return out
+}
+
+// End to end: run, edit, run, edit, run. Each run follows a change, so all
+// three really run, and failing tests never count as tool errors.
 func TestTurn_RunTests(t *testing.T) {
 	recordApprovals(t, true)
-	host, reqs := recordingOllama(t, toolReply(runTestsTool), toolReply(runTestsTool),
-		toolReply(runTestsTool), toolReply(runTestsTool), toolReply(runTestsTool), textReply("done"))
-	a := &Agent{Model: "test", Host: host, Root: t.TempDir(), Quiet: true}
-	a.SetTestCommand(shCommand(t, "echo '--- FAIL: TestClamp'; exit 1"), true)
+	host, reqs := recordingOllama(t,
+		toolReply(runTestsTool), editReply("a.txt", "one\n"),
+		toolReply(runTestsTool), editReply("a.txt", "two\n"),
+		toolReply(runTestsTool), textReply("done"))
+	root := t.TempDir()
+	a := &Agent{Model: "test", Host: host, Root: root, Quiet: true}
+	a.SetTestCommand(countingTests(t), true)
 	history := []ollama.Message{{Role: "system", Content: "sys"}}
 
-	// five failing runs in a row: if failures counted as errors, the streak
-	// guard (maxFailRounds) would end the turn with ErrTooManyFailures
 	reply, err := a.Turn(&history, "fix the tests")
 
 	if err != nil {
@@ -233,22 +267,147 @@ func TestTurn_RunTests(t *testing.T) {
 	if reply != "done" {
 		t.Errorf("reply = %q", reply)
 	}
-	results := 0
-	for _, m := range history {
-		// toolReply gives the model's call message Role "tool" too, so a
-		// result is a tool message without calls
-		if m.Role == "tool" && len(m.ToolCalls) == 0 {
-			results++
-			if !strings.HasPrefix(m.Content, "Tests failed.") {
-				t.Errorf("tool result = %q", m.Content)
-			}
-		}
+	if n := realRuns(t, root); n != 3 {
+		t.Errorf("tests really ran %d times, want 3", n)
 	}
-	if results != 5 {
-		t.Errorf("want 5 run_tests results, got %d", results)
+	for _, r := range toolResults(history) {
+		if strings.HasPrefix(r, "error") {
+			t.Errorf("no result should be an error here, got %q", r)
+		}
 	}
 	if len(*reqs) == 0 || !hasTool((*reqs)[0].Tools, runTestsTool) {
 		t.Error("the request should offer run_tests when a command is set")
+	}
+}
+
+// qwen's loop from the runTestTool study: run_tests over and over with no edit.
+// One real run, then short error replies until the failure streak ends the turn.
+func TestTurn_RepeatedRunTestsStopsTheLoop(t *testing.T) {
+	recordApprovals(t, true)
+	host, _ := recordingOllama(t, toolReply(runTestsTool)) // repeats forever
+	root := t.TempDir()
+	a := &Agent{Model: "test", Host: host, Root: root, Quiet: true}
+	a.SetTestCommand(countingTests(t), true)
+	history := []ollama.Message{{Role: "system", Content: "sys"}}
+
+	_, err := a.Turn(&history, "fix the tests")
+
+	if !errors.Is(err, ErrTooManyFailures) {
+		t.Fatalf("want ErrTooManyFailures, got %v", err)
+	}
+	if n := realRuns(t, root); n != 1 {
+		t.Errorf("tests really ran %d times, want 1", n)
+	}
+	results := toolResults(history)
+	if len(results) < 2 || !strings.HasPrefix(results[0], "Tests failed.") {
+		t.Fatalf("results = %q", results)
+	}
+	for _, r := range results[1:] {
+		if r != testsUnchangedFailedReply {
+			t.Errorf("a repeat should get the unchanged reply, got %q", r)
+		}
+	}
+}
+
+func TestRunTests_UnchangedAfterPassUsesPassedReply(t *testing.T) {
+	recordApprovals(t, true)
+	a := &Agent{Quiet: true, Root: t.TempDir()}
+	a.SetTestCommand(shCommand(t, "exit 0"), true)
+
+	a.runTests()
+	if msg := a.runTests(); msg.Content != testsUnchangedPassedReply {
+		t.Errorf("got %q", msg.Content)
+	}
+}
+
+// Which tool results count as "the code may have changed".
+func TestNoteToolResult(t *testing.T) {
+	cases := []struct {
+		tool    string
+		result  string
+		changed bool
+	}{
+		{"edit_file", "file editted succesfully", true},
+		{"edit_file", "Edit canceled by user", false},
+		{"edit_file", "error: old_text not found in file", false},
+		{"run_command", "Command ran succesfully, output: ok", true},
+		{"run_command", "error: Command Failed: exit status 1", true}, // may still have written files
+		{"run_command", "command canceled by user", false},
+		{"read_file", "package main", false},
+		{"search_files", "a.go:1: x", false},
+		{runTestsTool, "Tests failed. Output:\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.tool+": "+c.result, func(t *testing.T) {
+			a := &Agent{}
+			a.recordTestRun(false)
+			a.noteToolResult(ollama.ToolCall{Function: ollama.CalledFunction{Name: c.tool}},
+				ollama.Message{Role: "tool", Content: c.result})
+			if a.changedSinceTests != c.changed {
+				t.Errorf("changed = %v, want %v", a.changedSinceTests, c.changed)
+			}
+		})
+	}
+}
+
+// A new turn always allows a rerun: the user may have changed things the flag
+// cannot see, or just wants to check for a flaky test.
+func TestTurn_NewTurnAllowsRerun(t *testing.T) {
+	recordApprovals(t, true)
+	// one run_tests per turn; the fake repeats only its last reply, so spell both out
+	host, _ := recordingOllama(t, toolReply(runTestsTool), textReply("done"),
+		toolReply(runTestsTool), textReply("done"))
+	root := t.TempDir()
+	a := &Agent{Model: "test", Host: host, Root: root, Quiet: true}
+	a.SetTestCommand(countingTests(t), true)
+
+	for i := 0; i < 2; i++ {
+		history := []ollama.Message{{Role: "system", Content: "sys"}}
+		if _, err := a.Turn(&history, "run the tests"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := realRuns(t, root); n != 2 {
+		t.Errorf("tests really ran %d times across two turns, want 2", n)
+	}
+}
+
+// The after-edit verify ran the same command, so run_tests right after it is a
+// duplicate: the model gets the short reply and the tests do not run again.
+func TestTurn_VerifyCountsAsTestRun(t *testing.T) {
+	recordApprovals(t, true)
+	host, _ := recordingOllama(t,
+		editReply("a.txt", "one\n"), textReply("done"), // edit, then verify runs
+		toolReply(runTestsTool), textReply("ok"))
+	root := t.TempDir()
+	cmd := []string{"go", "test", "./..."}
+	script := &verifyScript{results: []verify.Result{{Command: cmd, Output: "--- FAIL: TestAdd"}}}
+	a := &Agent{Model: "test", Host: host, Root: root, Quiet: true, Verify: script.run}
+	a.SetTestCommand(cmd, true)
+	history := []ollama.Message{{Role: "system", Content: "sys"}}
+
+	if _, err := a.Turn(&history, "fix it"); err != nil {
+		t.Fatal(err)
+	}
+	if script.calls != 1 {
+		t.Fatalf("verify ran %d times, want 1", script.calls)
+	}
+	results := toolResults(history)
+	if last := results[len(results)-1]; last != testsUnchangedFailedReply {
+		t.Errorf("run_tests after verify should be skipped, got %q", last)
+	}
+}
+
+// A verify with a different command is not the run_tests command, so it does
+// not count; run_tests still runs.
+func TestRecordVerifyRun_DifferentCommandDoesNotCount(t *testing.T) {
+	a := &Agent{}
+	a.SetTestCommand([]string{"go", "test", "./..."}, true)
+
+	a.recordVerifyRun(verify.Result{Command: []string{"make", "lint"}, Passed: true})
+
+	if a.testsRan {
+		t.Error("a different verify command should not count as a test run")
 	}
 }
 

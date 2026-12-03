@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Edwin-metcalf/MetCode/internal/bench"
 )
 
 // sampleJSONL is a tracked results file with real rows, used as input. It is
@@ -92,5 +94,49 @@ func TestReportSubcommand_GroupsMultipleFiles(t *testing.T) {
 		if !strings.Contains(line, " | 20 | ") {
 			t.Errorf("group should have N=20 when the file is passed twice, got: %q", line)
 		}
+	}
+}
+
+func TestSelectTasks(t *testing.T) {
+	all := []bench.Task{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+
+	names := func(ts []bench.Task) string {
+		var out []string
+		for _, x := range ts {
+			out = append(out, x.Name)
+		}
+		return strings.Join(out, ",")
+	}
+
+	tests := []struct {
+		name    string
+		list    string
+		want    string
+		wantErr string
+	}{
+		{"single name", "b", "b", ""},
+		{"list keeps the given order", "c,a", "c,a", ""},
+		{"spaces around names are trimmed", "a, b", "a,b", ""},
+		{"stray comma", "a,,b", "", "empty task name"},
+		{"trailing comma", "a,", "", "empty task name"},
+		{"unknown name lists the available tasks", "a,nope", "", `no task "nope"; available: a, b, c`},
+		{"repeated name", "a,a", "", "more than once"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := selectTasks(all, tt.list)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if names(got) != tt.want {
+				t.Errorf("got %q, want %q", names(got), tt.want)
+			}
+		})
 	}
 }

@@ -95,7 +95,14 @@ func searchFilesHelper(call *ollama.ToolCall, root string) ollama.Message {
 					count += "+"
 				}
 				reply += fmt.Sprintf(". %s matches ignoring case; call search_files again with ignore_case true to see them.", count)
+				// the text exists in another casing, so a "|" in it was not the
+				// problem and the regex hint below would mislead
+				return ollama.Message{Role: "tool", Content: reply}
 			}
+		}
+		if strings.Contains(pattern, "|") {
+			// small models often send regex alternation, which is searched for literally
+			reply += `. The pattern is plain text, not a regex: "|" is searched for literally. Search for one word at a time instead.`
 		}
 		return ollama.Message{Role: "tool", Content: reply}
 	}
