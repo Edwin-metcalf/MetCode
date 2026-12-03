@@ -83,6 +83,16 @@ func printVerifyOutput(output string) {
 	}
 }
 
+// isExitCommand reports whether input asks to leave the chat: exit and quit,
+// with or without a leading slash.
+func isExitCommand(input string) bool {
+	switch input {
+	case "exit", "quit", "/exit", "/quit":
+		return true
+	}
+	return false
+}
+
 func (c *CLI) Run() {
 	fmt.Println(banner)
 	fmt.Println("Welcome to MetCode")
@@ -99,7 +109,7 @@ func (c *CLI) Run() {
 		}
 		input := strings.TrimSpace(c.Scanner.Text())
 
-		if input == "exit" || input == "quit" {
+		if isExitCommand(input) {
 			fmt.Println("shutting down")
 			break
 		}
