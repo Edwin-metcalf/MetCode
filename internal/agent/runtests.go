@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,61 @@ const (
 )
 
 const testsDeclinedReply = "tests not run: the user declined running tests this session."
+
+// Replies when run_tests is called again with nothing changed since the last
+// run this turn. They start with "error" on purpose: a call that cannot produce
+// anything new is a failed call, so a model stuck repeating it trips the
+// failure-streak guard instead of running the same tests until max_rounds (in
+// the runTestTool study qwen ran them 12 times in a row without an edit).
+const (
+	testsUnchangedFailedReply = "error: nothing has changed since the last test run, so the results would be the same. Read the failing code and edit it before calling run_tests again."
+	testsUnchangedPassedReply = "error: the tests already passed and nothing has changed since. Do not run them again; tell the user the result."
+)
+
+// resetTestRuns starts a new turn with no test run on record. Per turn, not per
+// session: a new message can always rerun the tests, which covers what the
+// change flag cannot see (a file edited by hand, a dependency installed).
+func (a *Agent) resetTestRuns() {
+	a.testsRan = false
+	a.lastTestsPassed = false
+	a.changedSinceTests = false
+}
+
+// recordTestRun notes a test run that actually happened, from run_tests or from
+// the after-edit verify when it ran the same command.
+func (a *Agent) recordTestRun(passed bool) {
+	a.testsRan = true
+	a.lastTestsPassed = passed
+	a.changedSinceTests = false
+}
+
+// noteToolResult marks the code as possibly changed after a tool that can
+// change files. When unsure it marks the change: the cost of a false "changed"
+// is one extra test run, the cost of a false "unchanged" is a wrong refusal.
+func (a *Agent) noteToolResult(call ollama.ToolCall, result ollama.Message) {
+	switch call.Function.Name {
+	case "edit_file":
+		if !strings.HasPrefix(result.Content, "error") && result.Content != "Edit canceled by user" {
+			a.changedSinceTests = true
+		}
+	case "run_command":
+		// a failed command may still have written files, so only a decline
+		// (the command never ran) leaves the code as it was
+		if result.Content != "command canceled by user" {
+			a.changedSinceTests = true
+		}
+	}
+}
+
+// recordVerifyRun counts the after-edit verify as a test run when it ran the
+// run_tests command, so a model that calls run_tests right after it gets the
+// short reply instead of a duplicate run. The output is already in history as
+// the verification message.
+func (a *Agent) recordVerifyRun(res verify.Result) {
+	if res.Err == nil && slices.Equal(res.Command, a.testCommand) {
+		a.recordTestRun(res.Passed)
+	}
+}
 
 // SetTestCommand sets the command run_tests runs. approved skips the
 // once-per-session question: true for a command the user configured, false for
@@ -78,6 +134,15 @@ func (a *Agent) runTests() ollama.Message {
 	if a.testsDeclined {
 		return ollama.Message{Role: "tool", Content: testsDeclinedReply}
 	}
+	if a.testsRan && !a.changedSinceTests {
+		if !a.Quiet {
+			fmt.Println("[tool] run_tests skipped: nothing changed since the last run this turn")
+		}
+		if a.lastTestsPassed {
+			return ollama.Message{Role: "tool", Content: testsUnchangedPassedReply}
+		}
+		return ollama.Message{Role: "tool", Content: testsUnchangedFailedReply}
+	}
 
 	shown := strings.Join(a.testCommand, " ")
 	if !a.testsApproved {
@@ -99,6 +164,11 @@ func (a *Agent) runTests() ollama.Message {
 	res := verify.Runner{Command: a.testCommand, Timeout: testTimeout, MaxOutput: testRunnerMaxOutput}.Run(a.Root)
 	if !a.Quiet {
 		fmt.Printf("[tests] %s (%s)\n", testVerdict(res), res.Duration.Round(time.Millisecond))
+	}
+	// a command that could not start is not a run; trying again after the
+	// user fixes it (or the error streak ending the turn) is the right path
+	if res.Err == nil {
+		a.recordTestRun(res.Passed)
 	}
 	return testResultMessage(res)
 }
