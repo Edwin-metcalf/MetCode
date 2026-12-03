@@ -216,6 +216,49 @@ func TestTrimSearchLine(t *testing.T) {
 	}
 }
 
+func TestSearchFilesHelper_IgnoreCaseHint(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"a.txt": "Shipping fee\nfree SHIPPING\n",
+		"b.txt": "shipping label\nShippinG again\n",
+	})
+
+	tests := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{
+			"hint with the case-insensitive count",
+			map[string]any{"pattern": "sHiPpInG"},
+			`no matches for "sHiPpInG". 4 matches ignoring case; call search_files again with ignore_case true to see them.`,
+		},
+		{
+			"no matches either way is unchanged",
+			map[string]any{"pattern": "refund"},
+			`no matches for "refund"`,
+		},
+		{
+			"exact match is unchanged",
+			map[string]any{"pattern": "shipping label"},
+			"b.txt:1: shipping label",
+		},
+		{
+			"ignore_case already on gives no hint",
+			map[string]any{"pattern": "refund", "ignore_case": true},
+			`no matches for "refund"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := searchFilesHelper(searchCall(tt.args), root).Content
+			if got != tt.want {
+				t.Errorf("expected %q, got %q", tt.want, got)
+			}
+		})
+	}
+}
+
 func TestSearchFilesHelper_RegexHint(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{"a.txt": "alpha\nx|y literal\n"})
@@ -239,6 +282,11 @@ func TestSearchFilesHelper_RegexHint(t *testing.T) {
 			"no pipe, no matches is unchanged",
 			"beta",
 			`no matches for "beta"`,
+		},
+		{
+			"pipe text in another casing gets the case hint, not the regex hint",
+			"X|Y",
+			`no matches for "X|Y". 1 matches ignoring case; call search_files again with ignore_case true to see them.`,
 		},
 	}
 	for _, tt := range tests {
