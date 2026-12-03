@@ -219,3 +219,27 @@ func TestHandleCommand_ChangeModel(t *testing.T) {
 		})
 	}
 }
+
+func TestIsExitCommand(t *testing.T) {
+	for _, in := range []string{"exit", "quit", "/exit", "/quit"} {
+		if !isExitCommand(in) {
+			t.Errorf("isExitCommand(%q) = false, want true", in)
+		}
+	}
+	for _, in := range []string{"", "/exits", "/quit now", "/help", "exit now", "Exit"} {
+		if isExitCommand(in) {
+			t.Errorf("isExitCommand(%q) = true, want false", in)
+		}
+	}
+}
+
+func TestHandleCommand_HelpListsExitAndQuit(t *testing.T) {
+	c := newTestCLI("", "")
+	history := []ollama.Message{c.SystemPrompt}
+
+	out := captureStdout(t, func() { c.handleCommand("/help", &history) })
+
+	if !strings.Contains(out, "/exit") || !strings.Contains(out, "/quit") {
+		t.Errorf("expected /help to list /exit and /quit, got %q", out)
+	}
+}

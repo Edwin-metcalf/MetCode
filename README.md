@@ -194,7 +194,7 @@ metcode
 On first run, MetCode create `'~/.metcode/'` and populates 'system_prompt.md' with a sensible default. Edit that to whatever you want and the changes will apply next run.
 Conversations are also stored in `'~/.metcode/conversations/'`.
 
-To stop chatting type `exit`
+To stop chatting type `exit` or `quit`. `/exit` and `/quit` do the same thing and are listed in `/help`.
 
 ---
 
