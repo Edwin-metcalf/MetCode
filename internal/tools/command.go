@@ -21,6 +21,15 @@ var commandTimeout = 2 * time.Minute
 // without this the read would block until that child exits on its own.
 var commandWaitDelay = 5 * time.Second
 
+const (
+	// NumCTX is 8192, so one command must not be able to fill the context.
+	// Same budget as run_tests. Compilers print the first errors up front and
+	// a count at the end; a timeout's useful part is the tail ("output so
+	// far"). Keeping both ends holds onto that tail without dropping the start.
+	maxCommandOutput  = 4000
+	commandOutputKeep = 1900
+)
+
 // ApproveCommand decides whether run_command may run argv in dir. The CLI keeps
 // the default (ask the user); bench replaces it to approve only test runs.
 var ApproveCommand = func(dir string, argv []string) bool { return Approve("command") }
@@ -73,22 +82,26 @@ func runCommandHelper(call *ollama.ToolCall, root string) ollama.Message {
 	cmd.WaitDelay = commandWaitDelay
 
 	output, err := cmd.CombinedOutput()
+	// Trim the command's own bytes, not the sentence around them, so a long
+	// log still starts with "error" or "Command ran" and the failure-streak
+	// guard keeps working.
+	text := TrimMiddle(string(output), maxCommandOutput, commandOutputKeep)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return ollama.Message{
 			Role:    "tool",
-			Content: fmt.Sprintf("error: command timed out after %v and was stopped. It may be stuck in a loop. \nOutput so far: %s", commandTimeout, output),
+			Content: fmt.Sprintf("error: command timed out after %v and was stopped. It may be stuck in a loop. \nOutput so far: %s", commandTimeout, text),
 		}
 	}
 	if err != nil {
 		return ollama.Message{
 			Role:    "tool",
-			Content: fmt.Sprintf("error: Command Failed: %v \nOutput: %s", err, output),
+			Content: fmt.Sprintf("error: Command Failed: %v \nOutput: %s", err, text),
 		}
 	}
 
 	return ollama.Message{
 		Role:    "tool",
-		Content: fmt.Sprintf("Command ran succesfully, output: %v ", string(output)),
+		Content: fmt.Sprintf("Command ran succesfully, output: %v ", text),
 	}
 }
 
