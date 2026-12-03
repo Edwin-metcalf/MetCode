@@ -89,7 +89,7 @@ func runRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 
 	taskDir := fs.String("tasks", "bench/tasks", "directory containing task folders")
-	taskName := fs.String("task", "", "name of the task to run (default: all tasks)")
+	taskName := fs.String("task", "", "comma-separated task names to run, in that order (default: all tasks)")
 	models := fs.String("models", "", "comma-separated ollama model names (required)")
 	n := fs.Int("n", 1, "repeats per model and task")
 	out := fs.String("out", "", "results file (default: bench/results/<time>-<commit>.jsonl)")
@@ -129,18 +129,9 @@ func runRun(args []string) int {
 	}
 
 	if *taskName != "" {
-		var names []string
-		var picked []bench.Task
-
-		for _, t := range tasks {
-			names = append(names, t.Name)
-			if t.Name == *taskName {
-				picked = append(picked, t)
-			}
-		}
-
-		if len(picked) == 0 {
-			fmt.Fprintf(os.Stderr, "no task %q; available: %s\n", *taskName, strings.Join(names, ", "))
+		picked, err := selectTasks(tasks, *taskName)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
 		tasks = picked
@@ -282,4 +273,35 @@ func loadResultsFile(path string) ([]bench.Result, error) {
 	}
 	defer f.Close()
 	return bench.LoadResults(f)
+}
+
+// selectTasks returns the tasks named in the comma-separated list, in the order
+// given. An empty name (stray comma), a repeated name or an unknown name is an
+// error, so nothing runs on a half-understood list.
+func selectTasks(all []bench.Task, list string) ([]bench.Task, error) {
+	byName := make(map[string]bench.Task, len(all))
+	var names []string
+	for _, t := range all {
+		byName[t.Name] = t
+		names = append(names, t.Name)
+	}
+
+	var picked []bench.Task
+	seen := make(map[string]bool)
+	for _, name := range strings.Split(list, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, fmt.Errorf("-task: empty task name (stray comma?)")
+		}
+		t, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("no task %q; available: %s", name, strings.Join(names, ", "))
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("-task: %q listed more than once", name)
+		}
+		seen[name] = true
+		picked = append(picked, t)
+	}
+	return picked, nil
 }
