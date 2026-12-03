@@ -215,3 +215,41 @@ func TestTrimSearchLine(t *testing.T) {
 		t.Errorf("expected %q, got %q", "short", got)
 	}
 }
+
+func TestSearchFilesHelper_RegexHint(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"a.txt": "alpha\nx|y literal\n"})
+
+	tests := []struct {
+		name    string
+		pattern string
+		want    string
+	}{
+		{
+			"pipe with no matches gets the hint",
+			"alpha|beta",
+			`no matches for "alpha|beta". The pattern is plain text, not a regex: "|" is searched for literally. Search for one word at a time instead.`,
+		},
+		{
+			"pipe that really is in a file matches normally",
+			"x|y",
+			"a.txt:2: x|y literal",
+		},
+		{
+			"no pipe, no matches is unchanged",
+			"beta",
+			`no matches for "beta"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := searchFilesHelper(searchCall(map[string]any{"pattern": tt.pattern}), root).Content
+			if got != tt.want {
+				t.Errorf("expected %q, got %q", tt.want, got)
+			}
+			if strings.HasPrefix(got, "error") {
+				t.Errorf("reply must not start with error: %q", got)
+			}
+		})
+	}
+}

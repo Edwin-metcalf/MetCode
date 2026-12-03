@@ -118,7 +118,12 @@ func searchFilesHelper(call *ollama.ToolCall, root string) ollama.Message {
 	if len(matches) == 0 {
 		// not an error: finding nothing is a real answer, and it must not count
 		// toward the runaway-loop guard in agent.Turn
-		return ollama.Message{Role: "tool", Content: fmt.Sprintf("no matches for %q", pattern)}
+		reply := fmt.Sprintf("no matches for %q", pattern)
+		if strings.Contains(pattern, "|") {
+			// small models often send regex alternation, which is searched for literally
+			reply += `. The pattern is plain text, not a regex: "|" is searched for literally. Search for one word at a time instead.`
+		}
+		return ollama.Message{Role: "tool", Content: reply}
 	}
 	if truncated {
 		matches = append(matches, fmt.Sprintf("(stopped after %d matches; use a more specific pattern or a path)", maxSearchMatches))
