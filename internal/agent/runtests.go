@@ -19,10 +19,10 @@ const (
 	// same limit as run_command, so a hung test cannot freeze the session
 	testTimeout = 2 * time.Minute
 	// go test prints failures first and pytest summarizes last, so long output
-	// keeps both ends (trimMiddleN) instead of only the head
+	// keeps both ends (tools.TrimMiddle) instead of only the head
 	maxTestFeedback  = 4000
 	testFeedbackKeep = 1900
-	// generous: the runner must not cut the tail before trimMiddleN sees it
+	// generous: the runner must not cut the tail before TrimMiddle sees it
 	testRunnerMaxOutput = 1 << 20
 )
 
@@ -199,9 +199,9 @@ func testResultMessage(res verify.Result) ollama.Message {
 		content = "All tests passed."
 	case res.TimedOut:
 		content = fmt.Sprintf("Tests did not finish within %v and were stopped. A test or the code it calls is probably stuck in a loop. Output so far:\n%s",
-			testTimeout, trimMiddleN(res.Output, maxTestFeedback, testFeedbackKeep))
+			testTimeout, tools.TrimMiddle(res.Output, maxTestFeedback, testFeedbackKeep))
 	default:
-		content = "Tests failed. Output:\n" + trimMiddleN(res.Output, maxTestFeedback, testFeedbackKeep)
+		content = "Tests failed. Output:\n" + tools.TrimMiddle(res.Output, maxTestFeedback, testFeedbackKeep)
 	}
 	return ollama.Message{Role: "tool", Content: content}
 }
