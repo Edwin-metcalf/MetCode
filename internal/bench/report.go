@@ -253,19 +253,21 @@ func formatEditFails(fails map[string]int) string {
 
 func FormatMarkdown(groups []Group) string {
 	var b strings.Builder
-	b.WriteString("| Model | Task | N | Pass | ok/max/fail/err | timeout/unreach | No-edit claims | Tampered | Calls/run | Tool errors | Edit fails mal/anc/oth | Unnecessary/run | Wall s (median, range) | Prompt tok/run |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Model | Task | N | Pass | Pass 95% CI | ok/max/fail/err | timeout/unreach | No-edit claims | Tampered | Calls/run | Tool errors | Edit fails mal/anc/oth | Unnecessary/run | Wall s (median, range) | Prompt tok/run |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, g := range groups {
 		s := g.Stats()
 		pass := fmt.Sprintf("%d/%d", s.Passed, s.N)
+		lo, hi := wilson(s.Passed, s.N)
+		passCI := fmt.Sprintf("%.0f-%.0f%%", lo*100, hi*100)
 		noEdit := strconv.Itoa(s.ClaimedNoEdit)
 		unnecessary := "-"
 		if s.NoTools { // never graded, and "no edit" is the right behavior
-			pass, noEdit = "n/a", "n/a"
+			pass, passCI, noEdit = "n/a", "n/a", "n/a"
 			unnecessary = fmt.Sprintf("%.1f", s.MeanUnnecessary)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %d/%d/%d/%d | %d/%d | %s | %d | %.1f | %s | %s | %s | %s (%s-%s) | %.0f |\n",
-			g.Model, g.Task, s.N, pass,
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %d/%d/%d/%d | %d/%d | %s | %d | %.1f | %s | %s | %s | %s (%s-%s) | %.0f |\n",
+			g.Model, g.Task, s.N, pass, passCI,
 			s.Ended["ok"], s.Ended["max_rounds"], s.Ended["too_many_failures"], s.Ended["model_error"],
 			s.Ended["timeout"], s.Ended["server_unreachable"],
 			noEdit, s.Tampered, s.MeanCalls, formatToolErrors(s.ToolErrorsByTool), formatEditFails(s.EditFails),

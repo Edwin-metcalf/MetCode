@@ -374,7 +374,7 @@ func TestFormatMarkdown_Cells(t *testing.T) {
 		t.Fatalf("want 1 data row, got %d", len(rows))
 	}
 	want := map[string]string{
-		"Model": "m", "Task": "t", "N": "2", "Pass": "1/2",
+		"Model": "m", "Task": "t", "N": "2", "Pass": "1/2", "Pass 95% CI": "9-91%",
 		"ok/max/fail/err": "2/0/0/0", "timeout/unreach": "0/0", "No-edit claims": "1", "Tampered": "0",
 		"Calls/run": "2.0", "Tool errors": "0", "Edit fails mal/anc/oth": "0/0/0", "Unnecessary/run": "-",
 		"Wall s (median, range)": "2.5 (2.0-3.0)", "Prompt tok/run": "1500",
@@ -397,8 +397,8 @@ func TestFormatMarkdown_NoToolsRowShowsNA(t *testing.T) {
 
 	rows := parseTable(t, FormatMarkdown([]Group{g}))
 
-	if rows[0]["Pass"] != "n/a" || rows[0]["No-edit claims"] != "n/a" {
-		t.Errorf("ungraded task should show n/a, got pass %q no-edit %q", rows[0]["Pass"], rows[0]["No-edit claims"])
+	if rows[0]["Pass"] != "n/a" || rows[0]["Pass 95% CI"] != "n/a" || rows[0]["No-edit claims"] != "n/a" {
+		t.Errorf("ungraded task should show n/a, got pass %q CI %q no-edit %q", rows[0]["Pass"], rows[0]["Pass 95% CI"], rows[0]["No-edit claims"])
 	}
 	if rows[0]["Unnecessary/run"] != "1.0" {
 		t.Errorf("Unnecessary/run = %q, want 1.0", rows[0]["Unnecessary/run"])
