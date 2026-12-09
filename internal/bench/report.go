@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,6 +97,27 @@ func median(xs []int64) int64 {
 		return s[mid]
 	}
 	return (s[mid-1] + s[mid]) / 2
+}
+
+// wilson is the 95% Wilson score interval for passed out of n, as fractions.
+// The textbook p ± 1.96·sqrt(p(1-p)/n) collapses to zero width at 0/n and n/n,
+// which are the most common bench results; Wilson stays honest there.
+// n == 0 gives 0, 0.
+func wilson(passed, n int) (lo, hi float64) {
+	if n == 0 {
+		return 0, 0
+	}
+	const z = 1.96
+	nf := float64(n)
+	p := float64(passed) / nf
+	z2 := z * z
+
+	denom := 1 + z2/nf
+	center := (p + z2/(2*nf)) / denom
+	half := z * math.Sqrt(p*(1-p)/nf+z2/(4*nf*nf)) / denom
+
+	// clamp float noise at the edges, so 0/n never prints as -0%
+	return max(0, center-half), min(1, center+half)
 }
 
 func (g Group) Stats() Stats {

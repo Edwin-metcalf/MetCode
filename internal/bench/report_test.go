@@ -3,6 +3,7 @@ package bench
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -285,6 +286,26 @@ func TestMedian(t *testing.T) {
 	median(in)
 	if !slices.Equal(in, []int64{3, 1, 2}) {
 		t.Errorf("median reordered its input: %v", in)
+	}
+}
+
+func TestWilson(t *testing.T) {
+	// expected values worked out by hand from the Wilson formula with z = 1.96
+	cases := []struct {
+		passed, n int
+		lo, hi    float64
+	}{
+		{0, 0, 0, 0},
+		{0, 10, 0, 0.2775},
+		{5, 10, 0.2366, 0.7634},
+		{10, 10, 0.7225, 1},
+		{1, 20, 0.0089, 0.2361},
+	}
+	for _, tc := range cases {
+		lo, hi := wilson(tc.passed, tc.n)
+		if math.Abs(lo-tc.lo) > 1e-3 || math.Abs(hi-tc.hi) > 1e-3 {
+			t.Errorf("wilson(%d, %d) = (%.4f, %.4f), want (%.4f, %.4f)", tc.passed, tc.n, lo, hi, tc.lo, tc.hi)
+		}
 	}
 }
 
