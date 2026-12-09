@@ -218,6 +218,31 @@ func TestHandleCommand_ChangeModel(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("marks current model", func(t *testing.T) {
+		c := newTestCLI(srv.URL, "2\n")
+		c.Agent.Model = "llama3.1"
+		history := []ollama.Message{c.SystemPrompt}
+
+		out := captureStdout(t, func() { c.handleCommand("/change-model", &history) })
+		if !strings.Contains(out, "1: llama3.1  (current)\n") || !strings.Contains(out, "2: qwen2.5-coder\n") {
+			t.Errorf("expected only the active model to be marked, got %q", out)
+		}
+		if c.Agent.Model != "qwen2.5-coder" {
+			t.Errorf("model = %q, want qwen2.5-coder", c.Agent.Model)
+		}
+	})
+
+	t.Run("no marker on first selection", func(t *testing.T) {
+		c := newTestCLI(srv.URL, "1\n")
+		c.Agent.Model = ""
+
+		out := captureStdout(t, c.Run)
+		if strings.Contains(out, "(current)") {
+			t.Errorf("expected no current model on startup, got %q", out)
+		}
+	})
+
 }
 
 func TestIsExitCommand(t *testing.T) {
