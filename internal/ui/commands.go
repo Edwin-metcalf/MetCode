@@ -124,9 +124,12 @@ func (c *CLI) chooseModel() string {
 	}
 	fmt.Println("Available models to choose from")
 
-	for idx, val := range models {
-		modelNum := strconv.Itoa(idx + 1)
-		fmt.Println(modelNum + ": " + val)
+	for i, model := range models {
+		label := model
+		if c.Agent.Model != "" && model == c.Agent.Model {
+			label += "  (current)"
+		}
+		fmt.Printf("%d: %s\n", i+1, label)
 	}
 	if !c.Scanner.Scan() {
 		return c.Agent.Model
