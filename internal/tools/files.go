@@ -212,6 +212,10 @@ func editFileHelper(call *ollama.ToolCall, root string) ollama.Message {
 		newContent = fileContent[:start] + newText + fileContent[end:]
 	}
 
+	if unchanged(fileContent, newContent) {
+		return ollama.Message{Role: "tool", Content: noChangeMessage}
+	}
+
 	// Reject an edit that breaks a Go file which parsed before the edit.
 	// Files that were already broken are not blocked, so they can still be fixed.
 	if strings.HasSuffix(path, ".go") {
@@ -237,6 +241,18 @@ func editFileHelper(call *ollama.ToolCall, root string) ollama.Message {
 		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error writing file: %v", err)}
 	}
 	return ollama.Message{Role: "tool", Content: fmt.Sprintf("%v file editted succesfully", path)}
+}
+
+// noChangeMessage answers an edit that would leave the file as it is. In the
+// runTestTool study llama answered the second failing test in all 10 two-bugs
+// runs by resending the file it had just written, was told the edit succeeded,
+// and spent its last verify attempt on a change that did nothing.
+const noChangeMessage = "error: edit_file changed nothing: the file already contains exactly this text. Nothing was changed. If the tests still fail, find the line that is actually wrong and change that."
+
+// unchanged ignores trailing newlines: a model resending the file it read often
+// drops the final newline, and that is not a fix either.
+func unchanged(before, after string) bool {
+	return strings.TrimRight(before, "\n") == strings.TrimRight(after, "\n")
 }
 
 // createFileHelper creates a file through the same validated write path as a
@@ -323,6 +339,9 @@ func writeWholeFileHelper(path string, content string) ollama.Message {
 	}
 	if exists && content == "" {
 		return ollama.Message{Role: "tool", Content: "error: content is empty. Refusing to replace an existing file with nothing; send the complete new file contents."}
+	}
+	if exists && unchanged(string(oldBytes), content) {
+		return ollama.Message{Role: "tool", Content: noChangeMessage}
 	}
 
 	if strings.HasSuffix(path, ".go") {

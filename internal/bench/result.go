@@ -62,6 +62,8 @@ type Result struct {
 	//cost from stats and timer
 	Rounds int `json:"rounds"`
 	Nudges int `json:"nudges"` //turns where the no-edit nudge fired
+	// verify failures the model answered with text, pushed back once each
+	VerifyFollowUps int `json:"verify_follow_ups"`
 	// replies whose pasted Go file was turned into an edit_file call
 	Recovered int `json:"recovered"`
 	// Verification is feedback only; Passed still comes from Grade.
@@ -272,7 +274,7 @@ func Run(task Task, cfg Config) (Result, error) {
 		FinalReply: reply, Transcript: history[1:],
 		ToolCalls: calls, ToolErrors: errs,
 		UnnecessaryCalls: unnecessary, ApprovedCommands: approved, DeclinedCommands: declined, GradeOutput: grade.Output,
-		Rounds: stats.Rounds, Nudges: stats.Nudges, Recovered: stats.Recovered,
+		Rounds: stats.Rounds, Nudges: stats.Nudges, VerifyFollowUps: stats.VerifyFollowUps, Recovered: stats.Recovered,
 		VerifyAttempts: stats.VerifyAttempts, VerifyPassed: stats.VerifyPassed,
 		VerifyMS:     stats.VerifyMS.Milliseconds(),
 		PromptTokens: stats.PromptTokens, OutputTokens: stats.OutputTokens,

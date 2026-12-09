@@ -26,6 +26,7 @@ func TestClassifyEditError_Literals(t *testing.T) {
 		"error: file does not exist but old_text is not empty":                                        EditFailAnchor,
 		"error: old_text not found in file. Call read_file and copy old_text":                         EditFailAnchor,
 		"error: old_text matches multiple locations (or is empty but the file is not). Include more":  EditFailAnchor,
+		"error: edit_file changed nothing: the file already contains exactly this text":               EditFailNoop,
 		"error: file is protected": EditFailOther,
 		"error: x.txt is outside the workspace root /w. Use a path relative to it.": EditFailOther,
 		"error: finding file: boom":         EditFailOther,
@@ -75,6 +76,7 @@ func TestClassifyEditError_DrivesRealHandlers(t *testing.T) {
 		{"missing file with anchor", map[string]any{"path": "nope.go", "old_text": "abc", "new_text": "def"}, EditFailAnchor},
 		{"anchor not in file", map[string]any{"path": "thing.go", "old_text": "NOT THERE", "new_text": "y"}, EditFailAnchor},
 		{"anchor matches twice", map[string]any{"path": "dup.go", "old_text": "var A = 1", "new_text": "var A = 2"}, EditFailAnchor},
+		{"edit changes nothing", map[string]any{"path": "thing.go", "old_text": "return 1", "new_text": "return 1"}, EditFailNoop},
 		{"protected file", map[string]any{"path": "go.mod", "old_text": "", "new_text": "x"}, EditFailOther},
 		{"path escapes root", map[string]any{"path": "../escape.txt", "old_text": "x", "new_text": "y"}, EditFailOther},
 	}

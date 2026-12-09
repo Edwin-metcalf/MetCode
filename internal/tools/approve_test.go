@@ -151,3 +151,44 @@ func TestApprove_NotAskedWhenEditCannotApply(t *testing.T) {
 		t.Errorf("expected an error, got %q", result.Content)
 	}
 }
+
+// An edit that leaves the file as it is must be an error, not "editted
+// succesfully", and must not ask for approval. Both payload shapes go through
+// it, and a resend that only drops the final newline counts as no change.
+func TestEditFileHelper_NoChangeIsAnError(t *testing.T) {
+	original := "package fixture\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n"
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		{"content identical", map[string]any{"content": original}},
+		{"content missing final newline", map[string]any{"content": strings.TrimSuffix(original, "\n")}},
+		{"new_text as whole file", map[string]any{"new_text": original}},
+		{"old_text equals new_text", map[string]any{"old_text": "return a + b", "new_text": "return a + b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kinds := recordApprove(t, true)
+			root := t.TempDir()
+			path := filepath.Join(root, "add.go")
+			if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			tc.args["path"] = "add.go"
+			result := editFileHelper(&ollama.ToolCall{Function: ollama.CalledFunction{
+				Name: "edit_file", Arguments: tc.args,
+			}}, root)
+
+			if !strings.HasPrefix(result.Content, "error: edit_file changed nothing") {
+				t.Errorf("got %q, want the no-change error", result.Content)
+			}
+			if len(*kinds) != 0 {
+				t.Errorf("a no-op edit must not prompt, asked Approve with %v", *kinds)
+			}
+			if got, _ := os.ReadFile(path); string(got) != original {
+				t.Errorf("file changed to %q", got)
+			}
+		})
+	}
+}

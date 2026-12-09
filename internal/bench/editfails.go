@@ -3,12 +3,14 @@ package bench
 import "strings"
 
 // Why an edit_file call failed. The three buckets are the reason split in the
-// table: the call was the wrong shape, it pointed at text that is not there, or
-// something else (refused, io, or wording this file does not know yet).
+// table: the call was the wrong shape, it pointed at text that is not there, it
+// would have left the file as it was, or something else (refused, io, or
+// wording this file does not know yet).
 const (
-	EditFailMalformed = "mal" // the call itself was the wrong shape
-	EditFailAnchor    = "anc" // the text or file it pointed at is not there
-	EditFailOther     = "oth" // refused, io, or an unknown message
+	EditFailMalformed = "mal"  // the call itself was the wrong shape
+	EditFailAnchor    = "anc"  // the text or file it pointed at is not there
+	EditFailNoop      = "noop" // the edit would have left the file as it was
+	EditFailOther     = "oth"  // refused, io, or an unknown message
 )
 
 // editFailMarkers are distinctive fragments of the error strings in
@@ -35,6 +37,8 @@ var editFailMarkers = []struct{ marker, reason string }{
 	{"does not exist but old_text", EditFailAnchor},
 	{"old_text not found", EditFailAnchor},
 	{"matches multiple locations", EditFailAnchor},
+
+	{"edit_file changed nothing", EditFailNoop},
 }
 
 func classifyEditError(content string) string {

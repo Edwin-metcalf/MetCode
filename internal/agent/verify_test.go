@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Edwin-metcalf/MetCode/internal/ollama"
+	"github.com/Edwin-metcalf/MetCode/internal/tools"
 	"github.com/Edwin-metcalf/MetCode/internal/verify"
 )
 
@@ -133,14 +134,28 @@ func TestTurn_VerifyFailureLetsModelFix(t *testing.T) {
 	}
 }
 
-func TestTurn_VerifyFailureStopsWithoutNewEdit(t *testing.T) {
+func countFollowUps(history []ollama.Message) int {
+	n := 0
+	for _, m := range history {
+		if m.Role == "system" && strings.HasPrefix(m.Content, "The tests still fail and no code has changed") {
+			n++
+		}
+	}
+	return n
+}
+
+// A model that answers a verify failure with text gets one push-back quoting
+// the first failure, and the turn ends if it answers with text again.
+func TestTurn_VerifyFailureFollowsUpOnceThenStops(t *testing.T) {
 	fakeApproval(t, true)
 	host := fakeOllama(t,
 		editReply("add.go", "package fixture\nfunc Add(a, b int) int { return a - b }\n"),
 		textReply("done"),
 		textReply("still done"),
+		textReply("really done"),
 	)
-	script := &verifyScript{results: []verify.Result{failResult("FAIL")}}
+	out := "--- FAIL: TestAdd (0.00s)\n    add_test.go:9: Add(2, 3) = -1; want 5\nFAIL"
+	script := &verifyScript{results: []verify.Result{failResult(out)}}
 	a := &Agent{Model: "test", Host: host, Root: t.TempDir(), Verify: script.run}
 	var stats TurnStats
 	a.Stats = func(s TurnStats) { stats = s }
@@ -150,11 +165,91 @@ func TestTurn_VerifyFailureStopsWithoutNewEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if stats.Calls != 3 || stats.VerifyAttempts != 1 || stats.VerifyPassed {
-		t.Errorf("Calls=%d VerifyAttempts=%d VerifyPassed=%v", stats.Calls, stats.VerifyAttempts, stats.VerifyPassed)
+	if stats.Calls != 4 || stats.VerifyAttempts != 1 || stats.VerifyPassed || stats.VerifyFollowUps != 1 {
+		t.Errorf("Calls=%d VerifyAttempts=%d VerifyPassed=%v VerifyFollowUps=%d", stats.Calls, stats.VerifyAttempts, stats.VerifyPassed, stats.VerifyFollowUps)
 	}
 	if got := countVerifyFeedback(history); got != 1 {
 		t.Errorf("verify feedback = %d, want 1", got)
+	}
+	if got := countFollowUps(history); got != 1 {
+		t.Fatalf("follow-ups = %d, want 1", got)
+	}
+	for _, m := range history {
+		if strings.HasPrefix(m.Content, "The tests still fail") && !strings.HasSuffix(m.Content, "add_test.go:9: Add(2, 3) = -1; want 5") {
+			t.Errorf("follow-up should quote the first failure, got %q", m.Content)
+		}
+	}
+}
+
+// The follow-up turns a text reply into a fix: the edit lands, verify runs
+// again and passes.
+func TestTurn_VerifyFollowUpLeadsToFix(t *testing.T) {
+	fakeApproval(t, true)
+	host := fakeOllama(t,
+		editReply("add.go", "package fixture\n\nfunc Add(a, b int) int { return a - b }\n"),
+		textReply("done"),
+		textReply("the tests should pass now"),
+		editReply("add.go", "package fixture\n\nfunc Add(a, b int) int { return a + b }\n"),
+		textReply("fixed"),
+	)
+	script := &verifyScript{results: []verify.Result{failResult("FAIL"), passResult()}}
+	a := &Agent{Model: "test", Host: host, Root: t.TempDir(), Verify: script.run}
+	var stats TurnStats
+	a.Stats = func(s TurnStats) { stats = s }
+	var history []ollama.Message
+
+	reply, err := a.Turn(&history, "fix add.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.VerifyFollowUps != 1 || stats.VerifyAttempts != 2 || !stats.VerifyPassed {
+		t.Errorf("VerifyFollowUps=%d VerifyAttempts=%d VerifyPassed=%v", stats.VerifyFollowUps, stats.VerifyAttempts, stats.VerifyPassed)
+	}
+	if reply != "fixed" {
+		t.Errorf("reply = %q, want fixed", reply)
+	}
+}
+
+// An edit the user declined answers the failure: pushing the model to edit
+// again would only ask the user the same question.
+func TestTurn_DeclinedEditAfterVerifyFailureIsNotFollowedUp(t *testing.T) {
+	fakeApproval(t, true)
+	host := fakeOllama(t,
+		editReply("add.go", "package fixture\n\nfunc Add(a, b int) int { return a - b }\n"),
+		textReply("done"),
+		editReply("add.go", "package fixture\n\nfunc Add(a, b int) int { return a + b }\n"),
+		textReply("ok, I will leave it"),
+	)
+	script := &verifyScript{results: []verify.Result{failResult("FAIL")}}
+	a := &Agent{Model: "test", Host: host, Root: t.TempDir(), Verify: script.run}
+	// approve the first edit, decline the second
+	answers := []bool{true, false}
+	old := tools.Approve
+	tools.Approve = func(string) bool { v := answers[0]; answers = answers[1:]; return v }
+	t.Cleanup(func() { tools.Approve = old })
+	var stats TurnStats
+	a.Stats = func(s TurnStats) { stats = s }
+	var history []ollama.Message
+
+	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+		t.Fatal(err)
+	}
+	if stats.VerifyFollowUps != 0 || stats.Calls != 4 {
+		t.Errorf("VerifyFollowUps=%d Calls=%d, want 0 and 4", stats.VerifyFollowUps, stats.Calls)
+	}
+}
+
+func TestFirstFailure(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"test assertion", "--- FAIL: TestHighScore (0.00s)\n    scores_test.go:18: highScore([-5 -2 -9]) = 0; want -2\nFAIL", "scores_test.go:18: highScore([-5 -2 -9]) = 0; want -2"},
+		{"build error", "# fixture [fixture.test]\n./discount.go:4:6: Discounted redeclared in this block\nFAIL\tfixture [build failed]", "./discount.go:4:6: Discounted redeclared in this block"},
+		{"no position", "ok\n--- FAIL: TestX\nFAIL", "--- FAIL: TestX"},
+		{"other command", "  assertion failed  ", "assertion failed"},
+	}
+	for _, tc := range cases {
+		if got := firstFailure(tc.in); got != tc.want {
+			t.Errorf("%s: firstFailure = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

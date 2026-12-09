@@ -376,7 +376,7 @@ func TestFormatMarkdown_Cells(t *testing.T) {
 	want := map[string]string{
 		"Model": "m", "Task": "t", "N": "2", "Pass": "1/2", "Pass 95% CI": "9-91%",
 		"ok/max/fail/err": "2/0/0/0", "timeout/unreach": "0/0", "No-edit claims": "1", "Tampered": "0",
-		"Calls/run": "2.0", "Tool errors": "0", "Edit fails mal/anc/oth": "0/0/0", "Unnecessary/run": "-",
+		"Calls/run": "2.0", "Tool errors": "0", "Edit fails mal/anc/noop/oth": "0/0/0/0", "Unnecessary/run": "-",
 		"Wall s (median, range)": "2.5 (2.0-3.0)", "Prompt tok/run": "1500",
 	}
 	for col, w := range want {
@@ -454,8 +454,8 @@ func TestFormatMarkdown_ToolErrorBreakdown(t *testing.T) {
 	if got := rows[0]["Tool errors"]; got != "16 (edit_file 10, read_file 6)" {
 		t.Errorf("Tool errors = %q", got)
 	}
-	if got := rows[0]["Edit fails mal/anc/oth"]; got != "0/1/0" {
-		t.Errorf("Edit fails = %q, want 0/1/0", got)
+	if got := rows[0]["Edit fails mal/anc/noop/oth"]; got != "0/1/0/0" {
+		t.Errorf("Edit fails = %q, want 0/1/0/0", got)
 	}
 }
 

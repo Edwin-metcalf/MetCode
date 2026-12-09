@@ -246,14 +246,14 @@ func formatToolErrors(byTool map[string]int) string {
 	return fmt.Sprintf("%d (%s)", total, strings.Join(parts, ", "))
 }
 
-// formatEditFails is mal/anc/oth, the same shape as ok/max/fail/err.
+// formatEditFails is mal/anc/noop/oth, the same shape as ok/max/fail/err.
 func formatEditFails(fails map[string]int) string {
-	return fmt.Sprintf("%d/%d/%d", fails[EditFailMalformed], fails[EditFailAnchor], fails[EditFailOther])
+	return fmt.Sprintf("%d/%d/%d/%d", fails[EditFailMalformed], fails[EditFailAnchor], fails[EditFailNoop], fails[EditFailOther])
 }
 
 func FormatMarkdown(groups []Group) string {
 	var b strings.Builder
-	b.WriteString("| Model | Task | N | Pass | Pass 95% CI | ok/max/fail/err | timeout/unreach | No-edit claims | Tampered | Calls/run | Tool errors | Edit fails mal/anc/oth | Unnecessary/run | Wall s (median, range) | Prompt tok/run |\n")
+	b.WriteString("| Model | Task | N | Pass | Pass 95% CI | ok/max/fail/err | timeout/unreach | No-edit claims | Tampered | Calls/run | Tool errors | Edit fails mal/anc/noop/oth | Unnecessary/run | Wall s (median, range) | Prompt tok/run |\n")
 	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, g := range groups {
 		s := g.Stats()

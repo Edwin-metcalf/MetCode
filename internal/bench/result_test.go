@@ -249,7 +249,7 @@ func TestResultJSONKeys(t *testing.T) {
 		"task", "model", "run_index", "num_ctx", "temperature", "seed", "prompt_hash", "git_commit", "ollama_version",
 		"passed", "no_tools", "tampered", "ended", "edit_applied", "final_reply", "transcript",
 		"tool_calls", "tool_errors", "unnecessary_calls", "approved_commands", "declined_commands", "grade_output",
-		"rounds", "nudges", "recovered", "verify_attempts", "verify_passed", "verify_ms",
+		"rounds", "nudges", "verify_follow_ups", "recovered", "verify_attempts", "verify_passed", "verify_ms",
 		"prompt_tokens", "output_tokens", "wall_ms", "load_ms", "prefill_ms", "gen_ms",
 	}
 	for _, k := range want {
@@ -673,10 +673,11 @@ func TestRun_VerifiesAfterEdit(t *testing.T) { // needs tool schema
 func TestRun_VerifyFailureFeedsBackAndStops(t *testing.T) { // needs tool schema
 	task := loadTask(t, "always-fails", `{"prompt": "Fix Add.", "test_cmd": ["false"]}`,
 		map[string]string{"add.go": addBuggy, "go.mod": addGoMod})
-	noopEdit := map[string]any{"path": "add.go", "old_text": "a + b", "new_text": "a + b"}
+	// a real change: edit_file refuses one that leaves the file as it is
+	secondEdit := map[string]any{"path": "add.go", "old_text": "a + b", "new_text": "b + a"}
 	srv := newFakeOllama(t,
 		toolReply(toolEdit, fixAddArgs), textReply("fixed"),
-		toolReply(toolEdit, noopEdit), textReply("still broken"),
+		toolReply(toolEdit, secondEdit), textReply("still broken"),
 		textReply("should not be called"),
 	)
 

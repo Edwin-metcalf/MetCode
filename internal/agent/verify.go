@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/Edwin-metcalf/MetCode/internal/ollama"
@@ -47,6 +48,37 @@ func verificationFailureMessage(res verify.Result) string {
 		"Test output:\n" + clip(res.Output, maxVerifyFeedback) + "\n" +
 		"Work out which line of the code produces that wrong result, then call edit_file with the fix. " +
 		"Fix the code, not the test files. Do not claim success until the tests pass."
+}
+
+// verifyFollowUp is sent once when the model answers a verify failure with text
+// and no edit. In the errorCommand and runTestTool studies qwen did that in 18
+// of 20 two-bugs runs, and the turn ended with the tests still failing. Only the
+// first failure is quoted: the full output was already in the failure message.
+func verifyFollowUp(output string) string {
+	return "The tests still fail and no code has changed since. Do not reply in text and do not claim success. " +
+		"Call edit_file now with a fix to the code, not the test files. The first failure is: " + firstFailure(output)
+}
+
+// fileLine matches a file:line position, the line of go test output that
+// names what went wrong ("scores_test.go:18: highScore(...) = 0; want -2") and
+// the shape of a compile error ("./discount.go:4:6: Discounted redeclared").
+var fileLine = regexp.MustCompile(`\.go:\d+`)
+
+// firstFailure picks the most useful single line of test output: the first
+// file:line line, else the first FAIL line, else the start of the output.
+func firstFailure(output string) string {
+	lines := strings.Split(output, "\n")
+	for _, l := range lines {
+		if fileLine.MatchString(l) {
+			return clip(strings.TrimSpace(l), 240)
+		}
+	}
+	for _, l := range lines {
+		if strings.Contains(l, "FAIL") {
+			return clip(strings.TrimSpace(l), 240)
+		}
+	}
+	return clip(strings.TrimSpace(output), 240)
 }
 
 func verificationLimitMessage(res verify.Result) string {

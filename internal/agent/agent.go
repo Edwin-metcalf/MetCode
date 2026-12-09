@@ -61,19 +61,20 @@ type Agent struct {
 }
 
 type TurnStats struct {
-	Calls          int
-	Rounds         int
-	Nudges         int
-	Recovered      int // replies whose pasted file became an edit_file call
-	VerifyAttempts int
-	VerifyPassed   bool
-	VerifyMS       time.Duration
-	PromptTokens   int
-	OutputTokens   int
-	PrefillTime    time.Duration
-	GenTime        time.Duration
-	LoadTime       time.Duration
-	WallTime       time.Duration
+	Calls           int
+	Rounds          int
+	Nudges          int
+	VerifyFollowUps int // verify failures answered with text, pushed back once
+	Recovered       int // replies whose pasted file became an edit_file call
+	VerifyAttempts  int
+	VerifyPassed    bool
+	VerifyMS        time.Duration
+	PromptTokens    int
+	OutputTokens    int
+	PrefillTime     time.Duration
+	GenTime         time.Duration
+	LoadTime        time.Duration
+	WallTime        time.Duration
 }
 
 // exported to bench
@@ -216,6 +217,11 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 	// the last edit_file failure, quoted back in the nudge. Empty when the model
 	// never called edit_file at all (or only called it successfully).
 	lastEditErr := ""
+	// awaitingFix is set by a verify failure and cleared when the model answers
+	// it with an edit (applied or declined by the user). followedUp limits the
+	// push-back to once per failure. failOutput is what the follow-up quotes.
+	awaitingFix, followedUp := false, false
+	failOutput := ""
 	// one shared budget: a nudged attempt cannot double the tool-call allowance
 	rounds := 0
 
@@ -245,6 +251,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 					// also not a reason to nag the model into trying again.
 					if call.Function.Name == "edit_file" {
 						edited = true
+						awaitingFix = false
 						if result.Content != "Edit canceled by user" {
 							pendingVerify = true
 						}
@@ -302,10 +309,28 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 				break
 			}
 			*history = append(*history, ollama.Message{Role: "system", Content: verificationFailureMessage(res)})
+			awaitingFix, followedUp, failOutput = true, false, res.Output
 			if rounds >= maxToolRounds {
 				return "", ErrMaxRounds
 			}
 			rounds++
+			resp, err = a.chat(*history, false)
+			if err != nil {
+				return "", err
+			}
+			logCall(stats, resp, a.Quiet)
+			resp = a.recordResponse(history, resp, stats)
+			continue
+		}
+
+		// the model answered a verify failure without changing any code: push
+		// back once, quoting the first failure. Unlike the edit nudge this is not
+		// opt-in, because a failed verify is proof the work is unfinished.
+		if awaitingFix && !followedUp {
+			followedUp = true
+			stats.VerifyFollowUps++
+			*history = append(*history, ollama.Message{Role: "system", Content: verifyFollowUp(failOutput)})
+
 			resp, err = a.chat(*history, false)
 			if err != nil {
 				return "", err
