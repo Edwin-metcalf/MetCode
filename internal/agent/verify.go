@@ -59,10 +59,12 @@ func verifyFollowUp(output string) string {
 		"Call edit_file now with a fix to the code, not the test files. The first failure is: " + firstFailure(output)
 }
 
-// fileLine matches a file:line position, the line of go test output that
-// names what went wrong ("scores_test.go:18: highScore(...) = 0; want -2") and
-// the shape of a compile error ("./discount.go:4:6: Discounted redeclared").
-var fileLine = regexp.MustCompile(`\.go:\d+`)
+// fileLine matches a file.ext:line position, the line most test runners use to
+// name what went wrong: go test ("scores_test.go:18: ... want -2"), compilers
+// ("./discount.go:4:6: Discounted redeclared", "src/lib.rs:4:5"), pytest
+// ("test_cart.py:12: AssertionError") and node ("cart.test.js:7:5"). It is not
+// tied to one language: the harness runs whatever test command the user set.
+var fileLine = regexp.MustCompile(`[\w./-]+\.\w+:\d+`)
 
 // firstFailure picks the most useful single line of test output: the first
 // file:line line, else the first FAIL line, else the start of the output.

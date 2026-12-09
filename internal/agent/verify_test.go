@@ -243,6 +243,9 @@ func TestFirstFailure(t *testing.T) {
 	cases := []struct{ name, in, want string }{
 		{"test assertion", "--- FAIL: TestHighScore (0.00s)\n    scores_test.go:18: highScore([-5 -2 -9]) = 0; want -2\nFAIL", "scores_test.go:18: highScore([-5 -2 -9]) = 0; want -2"},
 		{"build error", "# fixture [fixture.test]\n./discount.go:4:6: Discounted redeclared in this block\nFAIL\tfixture [build failed]", "./discount.go:4:6: Discounted redeclared in this block"},
+		{"pytest", "FAILED test_cart.py::test_total\ntest_cart.py:12: AssertionError: assert 2500 == 2400", "test_cart.py:12: AssertionError: assert 2500 == 2400"},
+		{"node", "AssertionError: 2500 == 2400\n    at Object.<anonymous> (cart.test.js:7:5)", "at Object.<anonymous> (cart.test.js:7:5)"},
+		{"rust", "error[E0425]: cannot find value `x`\n --> src/lib.rs:4:5", "--> src/lib.rs:4:5"},
 		{"no position", "ok\n--- FAIL: TestX\nFAIL", "--- FAIL: TestX"},
 		{"other command", "  assertion failed  ", "assertion failed"},
 	}
