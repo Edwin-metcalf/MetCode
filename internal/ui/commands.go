@@ -34,6 +34,10 @@ func (c *CLI) handleCommand(command string, history *[]ollama.Message) {
 		c.setVerify(strings.TrimSpace(strings.TrimPrefix(command, "/verify ")))
 		return
 	}
+	if command == "/ralph" || strings.HasPrefix(command, "/ralph ") {
+		c.handleRalph(strings.TrimPrefix(command, "/ralph"), history)
+		return
+	}
 
 	switch command {
 	case "/change-model":
@@ -76,6 +80,8 @@ func (c *CLI) handleCommand(command string, history *[]ollama.Message) {
 	- /load - Load a past conversation
 	- /save - Save the current conversation to a new conversation or an old one
 	- /verify <command...> - Run a command after edits and use it for run_tests; /verify off disables it
+	- /ralph <goal> - Rerun a goal in fresh contexts until the tests pass (/ralph @file reads the goal from a file)
+	- /ralph mode [confirm|start|auto] - How much /ralph asks before acting; /ralph status shows the settings
 	- /exit or /quit - Leave MetCode, same as typing exit or quit
 			`)
 	default:

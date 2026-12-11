@@ -260,7 +260,6 @@ func editFileHelper(call *ollama.ToolCall, root string) ollama.Message {
 	printLoud(prefixLines(oldText, "- "))
 	printLoud(prefixLines(newText, "+ "))
 	printLoud("------------------------------")
-	printLoud("apply this edit? (y/n)")
 
 	if !Approve("edit") {
 		return ollama.Message{Role: "tool", Content: "Edit canceled by user"}
@@ -397,7 +396,6 @@ func writeWholeFileHelper(path string, content string) ollama.Message {
 	}
 	printLoud(prefixLines(content, "+ "))
 	printLoud("------------------------------")
-	printLoud("apply this edit? (y/n)")
 
 	if !Approve("edit") {
 		return ollama.Message{Role: "tool", Content: "Edit canceled by user"}
@@ -463,6 +461,12 @@ func unsafePathError(root string, requestedPath string, err error) ollama.Messag
 		return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s is outside the workspace root %s. Use a path relative to it.", requestedPath, absRoot)}
 	}
 	return ollama.Message{Role: "tool", Content: fmt.Sprintf("error: %s cannot be used inside the workspace root: %v", requestedPath, err)}
+}
+
+// SafePath is resolveSafePath for callers outside tools (the /ralph @file goal):
+// the absolute path of requestedPath, or an error when it leaves root.
+func SafePath(root, requestedPath string) (string, error) {
+	return resolveSafePath(root, requestedPath)
 }
 
 func resolveSafePath(root string, requestedPath string) (string, error) {

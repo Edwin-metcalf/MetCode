@@ -33,6 +33,8 @@ type CLI struct {
 	// TestsFrom says where run_tests got its command (a file like go.mod, or
 	// --verify / /verify), so the welcome line can say why.
 	TestsFrom string
+	// RalphMode is this session's /ralph mode; empty means start.
+	RalphMode ralphMode
 }
 
 func New(a *agent.Agent, systemPrompt string) *CLI {

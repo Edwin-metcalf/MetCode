@@ -31,8 +31,8 @@ const (
 )
 
 const (
-	defaultRalphIterations = 5
-	defaultRalphStall      = 3
+	DefaultRalphIterations = 5
+	DefaultRalphStall      = 3
 	// the note is capped so it cannot crowd out the turn: about 2000 chars,
 	// most of it test output, trimmed from the middle like run_tests output
 	ralphNoteMax        = 2000
@@ -52,8 +52,10 @@ type RalphConfig struct {
 	// RunTests judges the work; nil runs the agent's test command. Tests
 	// inject a script here.
 	RunTests verify.Func
-	// OnIteration is called after each iteration, for the UI banner.
-	OnIteration func(RalphIteration)
+	// BeforeIteration is called as iteration k starts, with the note it will
+	// get; OnIteration after it ends. Both are for the UI and may be nil.
+	BeforeIteration func(k, max int, note string)
+	OnIteration     func(RalphIteration)
 }
 
 // RalphIteration is what one iteration did, reported through OnIteration.
@@ -67,8 +69,10 @@ type RalphIteration struct {
 }
 
 type RalphResult struct {
-	Iterations int
-	Stop       StopReason
+	// Max and StallLimit are the limits the run used, defaults filled in.
+	Max, StallLimit int
+	Iterations      int
+	Stop            StopReason
 	// Changed is every file an applied edit_file touched, first edit first.
 	Changed []string
 	// Histories holds one history per iteration, for the transcript.
@@ -91,12 +95,13 @@ func (a *Agent) Ralph(ctx context.Context, cfg RalphConfig) (RalphResult, error)
 	}
 	maxIter := cfg.MaxIterations
 	if maxIter <= 0 {
-		maxIter = defaultRalphIterations
+		maxIter = DefaultRalphIterations
 	}
 	stallLimit := cfg.StallLimit
 	if stallLimit <= 0 {
-		stallLimit = defaultRalphStall
+		stallLimit = DefaultRalphStall
 	}
+	res.Max, res.StallLimit = maxIter, stallLimit
 	run := cfg.RunTests
 	if run == nil {
 		// same limits as run_tests: a generous cap so the note's TrimMiddle
@@ -132,6 +137,9 @@ func (a *Agent) Ralph(ctx context.Context, cfg RalphConfig) (RalphResult, error)
 	noEditStreak := 0
 	for k := 1; k <= maxIter; k++ {
 		note := ralphNote(k, maxIter, res.Changed, outcome, last)
+		if cfg.BeforeIteration != nil {
+			cfg.BeforeIteration(k, maxIter, note)
+		}
 		history := []ollama.Message{{Role: "system", Content: cfg.SystemPrompt}}
 		if oldSeed != 0 {
 			// iteration 1 keeps the seed, so it matches a single-turn bench run

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Edwin-metcalf/MetCode/internal/ollama"
+	"github.com/Edwin-metcalf/MetCode/internal/tools"
 	"github.com/Edwin-metcalf/MetCode/internal/verify"
 )
 
@@ -72,5 +73,20 @@ func TestRefuseTestEdit_TestSetupFollowsTheCommand(t *testing.T) {
 	a.SetTestCommand([]string{"make", "test"}, true)
 	if _, refused := a.refuseTestEdit(editFileCall("Makefile")); refused {
 		t.Error("Makefile refused with verify off")
+	}
+}
+
+// A blocked command never ran, so like a declined one it must not count as a
+// change: otherwise a refusal would let run_tests repeat with nothing new.
+func TestNoteToolResult_BlockedCommandIsNotAChange(t *testing.T) {
+	a := &Agent{}
+	call := ollama.ToolCall{Function: ollama.CalledFunction{Name: "run_command"}}
+	a.noteToolResult(call, ollama.Message{Role: "tool", Content: tools.BlockedPrefix + "rm is not on the allowlist"})
+	if a.changedSinceTests {
+		t.Error("a blocked command was counted as a change")
+	}
+	a.noteToolResult(call, ollama.Message{Role: "tool", Content: "error: Command Failed: exit status 1"})
+	if !a.changedSinceTests {
+		t.Error("a command that ran and failed must still count as a possible change")
 	}
 }

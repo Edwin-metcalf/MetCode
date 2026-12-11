@@ -34,4 +34,19 @@ func readConfirmAnswer() bool {
 
 // this is used to help run the bench marks mostly
 // main metcod would never replace it but bench mark does
-var Approve = func(kind string) bool { return readConfirmAnswer() }
+// The question is printed here, not by the handler, so a replacement that
+// approves without asking (Ralph's start and auto modes) does not print a y/n
+// question nobody is asked to answer.
+var Approve = func(kind string) bool {
+	if q, ok := approveQuestions[kind]; ok {
+		printLoud(q)
+	}
+	return readConfirmAnswer()
+}
+
+// approveQuestions are the y/n lines the default Approve prints. "tests" has
+// none: runTests prints its own, naming the command.
+var approveQuestions = map[string]string{
+	"edit":    "apply this edit? (y/n)",
+	"command": "Run this command? (y/n)",
+}
