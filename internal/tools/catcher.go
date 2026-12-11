@@ -29,13 +29,16 @@ type cmdRule struct {
 	writes bool
 	// writeFlags turn an otherwise read-only command into a write (go build -o).
 	writeFlags []string
-	// check is for rules a flag list cannot say, like python -c.
-	check func(args []string) string
+	// check is for rules a flag list cannot say: go mod only as tidy, or a
+	// test runner that may only run when it is the session's test command.
+	check func(args, testCommand []string) string
 }
 
 // commandRules is the allowlist. Anything not here is caught. It is not a
-// sandbox: Ralph runs code the model writes (go test runs the tests it can
-// edit), so this stops obviously dangerous commands, not hostile code.
+// sandbox, but it keeps one promise: the only code the model may have written
+// that runs without asking is the session's own test command. So go run,
+// npm run, node and python <file> are not here, and a test runner (go test,
+// cargo, npm test, pytest) only passes when it is the test command's family.
 var commandRules = map[string]cmdRule{
 	// read and inspect
 	"ls": {}, "cat": {}, "head": {}, "tail": {}, "wc": {}, "grep": {},
@@ -44,23 +47,26 @@ var commandRules = map[string]cmdRule{
 	"tree": {writeFlags: []string{"-o"}},
 	"find": {deny: []string{"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}},
 
-	// go: -exec, -toolexec and -vettool run an arbitrary program
+	// go: -exec, -toolexec and -vettool run an arbitrary program. go run is
+	// out: it runs whatever the model wrote.
 	"go": {
-		subcommands: []string{"test", "build", "vet", "fmt", "run", "list", "version", "env", "mod"},
+		subcommands: []string{"test", "build", "vet", "fmt", "list", "version", "env", "mod"},
 		deny:        []string{"-exec", "-toolexec", "-vettool"},
 		writeFlags:  []string{"-o"},
 		check:       checkGo,
 	},
 	"gofmt": {writes: true},
 
-	"cargo": {subcommands: []string{"test", "build", "check", "fmt", "clippy", "run"}},
+	// cargo build, check and clippy run build.rs, which the model can edit,
+	// so only fmt is safe outside a cargo test command
+	"cargo": {subcommands: []string{"test", "build", "check", "fmt", "clippy"}, check: checkCargo},
 
-	"npm":  {subcommands: []string{"test", "run"}},
-	"yarn": {subcommands: []string{"test", "run"}},
-	"pnpm": {subcommands: []string{"test", "run"}},
-	"node": {check: checkNode},
+	// npm/yarn/pnpm run is out: a package.json script is a shell command
+	"npm":  {subcommands: []string{"test"}, check: checkNodeRunner},
+	"yarn": {subcommands: []string{"test"}, check: checkNodeRunner},
+	"pnpm": {subcommands: []string{"test"}, check: checkNodeRunner},
 
-	"pytest":  {},
+	"pytest":  {check: checkPytest},
 	"python":  {check: checkPython},
 	"python3": {check: checkPython},
 
@@ -115,7 +121,7 @@ func CheckCommand(root, dir string, argv, testCommand []string) Verdict {
 		}
 	}
 	if rule.check != nil {
-		if reason := rule.check(args); reason != "" {
+		if reason := rule.check(args, testCommand); reason != "" {
 			return caught(reason)
 		}
 	}
@@ -146,9 +152,37 @@ func CheckCommand(root, dir string, argv, testCommand []string) Verdict {
 
 func caught(reason string) Verdict { return Verdict{Reason: reason} }
 
-// flagIs reports whether arg is flag f, alone or as f=value.
+// flagIs reports whether arg is flag f, alone or as f=value, with one dash or
+// two: the go command takes -exec and --exec alike. Matching a spelling a tool
+// does not accept can only catch too much, never let a command through.
 func flagIs(arg, f string) bool {
-	return arg == f || strings.HasPrefix(arg, f+"=")
+	name := "-" + strings.TrimLeft(f, "-")
+	for _, form := range []string{name, "-" + name} {
+		if arg == form || strings.HasPrefix(arg, form+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// testFamily names the kind of test command the session runs: pytest or
+// unittest when either appears in it (python -m pytest, uv run pytest), else
+// the binary (go, cargo, npm, make). Empty when there is none.
+func testFamily(testCommand []string) string {
+	switch {
+	case len(testCommand) == 0:
+		return ""
+	case slices.Contains(testCommand, "pytest"):
+		return "pytest"
+	case slices.Contains(testCommand, "unittest"):
+		return "unittest"
+	}
+	return filepath.Base(testCommand[0])
+}
+
+// notTheTestCommand is the reason for a test runner outside its family.
+func notTheTestCommand(what string) string {
+	return what + " runs project code, and only the session's test command may do that"
 }
 
 // pathPart is the part of an argument that may be a path: the whole thing, or
@@ -265,10 +299,15 @@ func IsTestSetupFile(path string, testCommand []string) bool {
 	return false
 }
 
-// checkGo: go mod only for tidy, and go env only to read (-w/-u write the
-// user's go config outside the project).
-func checkGo(args []string) string {
+// checkGo: go test only as the test command's family, go mod only for tidy,
+// and go env only to read (-w/-u write the user's go config outside the
+// project).
+func checkGo(args, testCommand []string) string {
 	switch args[0] {
+	case "test":
+		if testFamily(testCommand) != "go" {
+			return notTheTestCommand("go test")
+		}
 	case "mod":
 		if len(args) < 2 || args[1] != "tidy" {
 			return "go mod is only allowed as go mod tidy"
@@ -285,7 +324,7 @@ func checkGo(args []string) string {
 
 // checkGit catches git grep -O, which runs a pager command, in every spelling:
 // -O alone, -Ovim attached, or bundled after other short flags (-nO).
-func checkGit(args []string) string {
+func checkGit(args, _ []string) string {
 	for _, a := range args {
 		if !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "O") {
 			return "git -O runs another program"
@@ -294,42 +333,42 @@ func checkGit(args []string) string {
 	return ""
 }
 
-// interpreterFlags returns the flags before the script name, the only place an
-// interpreter takes its own options; anything after belongs to the script.
-func interpreterFlags(args []string) []string {
-	for i, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			return args[:i]
-		}
+// checkPython allows exactly python -m pytest and python -m unittest, as the
+// test command's family. -m must come first: any other interpreter flag is
+// caught rather than parsed, because a flag's value (-W ignore) can hide the
+// -c after it. A script file is out too: it runs whatever the model wrote.
+func checkPython(args, testCommand []string) string {
+	if len(args) < 2 || args[0] != "-m" || (args[1] != "pytest" && args[1] != "unittest") {
+		return "python is only allowed as python -m pytest or python -m unittest"
 	}
-	return args
-}
-
-// checkPython allows a script file, python -m pytest and python -m unittest.
-// -c runs inline code, which is a shell in disguise.
-func checkPython(args []string) string {
-	flags := interpreterFlags(args)
-	for i, f := range flags {
-		if f == "-m" {
-			if i+1 < len(args) && (args[i+1] == "pytest" || args[i+1] == "unittest") {
-				return ""
-			}
-			return "python -m is only allowed for pytest and unittest"
-		}
-		if !strings.HasPrefix(f, "--") && strings.Contains(f, "c") {
-			return "python -c runs inline code"
-		}
+	if testFamily(testCommand) != args[1] {
+		return notTheTestCommand("python -m " + args[1])
 	}
 	return ""
 }
 
-// checkNode allows a script file. -e/-p and --eval/--print run inline code.
-func checkNode(args []string) string {
-	for _, f := range interpreterFlags(args) {
-		if flagIs(f, "--eval") || flagIs(f, "--print") ||
-			(!strings.HasPrefix(f, "--") && strings.ContainsAny(f, "ep")) {
-			return "node -e and -p run inline code"
-		}
+func checkPytest(_, testCommand []string) string {
+	if testFamily(testCommand) != "pytest" {
+		return notTheTestCommand("pytest")
 	}
 	return ""
+}
+
+// checkCargo: everything but cargo fmt can run build.rs or the tests.
+func checkCargo(args, testCommand []string) string {
+	if args[0] != "fmt" && testFamily(testCommand) != "cargo" {
+		return notTheTestCommand("cargo " + args[0])
+	}
+	return ""
+}
+
+// checkNodeRunner: npm/yarn/pnpm test runs a package.json script, which is a
+// shell command. It is only safe as the test command, and then package.json
+// is locked as its setup file, so the model cannot rewrite the script first.
+func checkNodeRunner(args, testCommand []string) string {
+	switch testFamily(testCommand) {
+	case "npm", "yarn", "pnpm":
+		return ""
+	}
+	return notTheTestCommand("a package.json test script")
 }

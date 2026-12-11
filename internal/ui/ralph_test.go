@@ -142,7 +142,7 @@ func TestInstallRalphHooks(t *testing.T) {
 
 	t.Run("auto refuses caught commands and asks nothing", func(t *testing.T) {
 		asked := approveRecorder(t, false)
-		restore := installRalphHooks(modeAuto, root, passingTests, false)
+		restore := installRalphHooks(modeAuto, root, passingTests)
 		if reason := tools.BlockCommand(root, caught); !strings.Contains(reason, "not on the allowlist") {
 			t.Errorf("caught command not blocked: %q", reason)
 		}
@@ -163,7 +163,7 @@ func TestInstallRalphHooks(t *testing.T) {
 
 	t.Run("start runs safe commands, asks for caught ones", func(t *testing.T) {
 		asked := approveRecorder(t, true)
-		restore := installRalphHooks(modeStart, root, passingTests, false)
+		restore := installRalphHooks(modeStart, root, passingTests)
 		var ok1, ok2, ok3 bool
 		captureStdout(t, func() {
 			ok1 = tools.Approve("edit")
@@ -185,7 +185,7 @@ func TestInstallRalphHooks(t *testing.T) {
 
 	t.Run("confirm asks for everything and warns on caught ones", func(t *testing.T) {
 		asked := approveRecorder(t, true)
-		restore := installRalphHooks(modeConfirm, root, passingTests, false)
+		restore := installRalphHooks(modeConfirm, root, passingTests)
 		defer restore()
 		out := captureStdout(t, func() {
 			tools.Approve("edit")
@@ -205,7 +205,7 @@ func TestInstallRalphHooks(t *testing.T) {
 func TestRalphAuto_RunCommandBlockedReply(t *testing.T) {
 	ralphTestEnv(t)
 	root := t.TempDir()
-	restore := installRalphHooks(modeAuto, root, passingTests, false)
+	restore := installRalphHooks(modeAuto, root, passingTests)
 	defer restore()
 	oldQuiet := tools.Quiet
 	tools.Quiet = true
@@ -289,7 +289,7 @@ func TestRunRalph_StartModeRunToPass(t *testing.T) {
 		t.Errorf("the edit did not land: %v", err)
 	}
 	summary := "Ralph: 1/5 iterations, tests pass. Changed: sub.go."
-	for _, want := range []string{"[ralph] iteration 1/5 · changed so far: none", "[ralph] iteration 1/5: edited sub.go; tests pass.", summary, "transcript:"} {
+	for _, want := range []string{"[ralph] tests already pass before any change: a pass will only count after an edit", "[ralph] iteration 1/5 · changed so far: none", "[ralph] iteration 1/5: edited sub.go; tests pass.", summary, "transcript:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -346,7 +346,21 @@ func TestRunRalph_AutoModeBlocksAndCaps(t *testing.T) {
 	if strings.Contains(out, "Start? (y/n)") {
 		t.Error("auto mode showed the launch gate question")
 	}
+	if !strings.Contains(out, "[ralph] tests fail before the first iteration") {
+		t.Errorf("no pre-run line for failing tests:\n%s", out)
+	}
 	if !strings.Contains(out, "Ralph: 2/2 iterations, stopped at the iteration cap with tests still failing. Changed: a.go.") {
 		t.Errorf("summary missing:\n%s", out)
+	}
+}
+
+func TestDebugf_OnlyWithMetcodeDebug(t *testing.T) {
+	t.Setenv("METCODE_DEBUG", "")
+	if out := captureStdout(t, func() { debugf("x=%d", 1) }); out != "" {
+		t.Errorf("debugf printed without METCODE_DEBUG: %q", out)
+	}
+	t.Setenv("METCODE_DEBUG", "1")
+	if out := captureStdout(t, func() { debugf("x=%d", 1) }); out != "[ralph-debug] x=1\n" {
+		t.Errorf("debugf = %q, want one [ralph-debug] line", out)
 	}
 }

@@ -8,6 +8,9 @@ import (
 	"testing"
 )
 
+// goTest is the session test command for TestCheckCommand: the common case.
+var goTest = []string{"go", "test", "./..."}
+
 func TestCheckCommand(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
@@ -32,6 +35,7 @@ func TestCheckCommand(t *testing.T) {
 		{"find", "", []string{"find", ".", "-name", "*.go"}, true, ""},
 		{"find -delete", "", []string{"find", ".", "-delete"}, false, "-delete"},
 		{"find -exec", "", []string{"find", ".", "-exec", "rm", "{}", ";"}, false, "-exec"},
+		{"find --delete", "", []string{"find", ".", "--delete"}, false, "-delete"},
 		{"tree", "", []string{"tree"}, true, ""},
 		{"tree -o over a test file", "", []string{"tree", "-o", "scores_test.go"}, false, "test file"},
 
@@ -39,7 +43,10 @@ func TestCheckCommand(t *testing.T) {
 		{"go test", "", []string{"go", "test", "./..."}, true, ""},
 		{"whole command in one string", "", []string{"go test ./..."}, true, ""},
 		{"go build", "", []string{"go", "build", "./..."}, true, ""},
-		{"go run", "", []string{"go", "run", "main.go"}, true, ""},
+		{"go run runs model code", "", []string{"go", "run", "main.go"}, false, "only allowed with"},
+		{"go test --exec", "", []string{"go", "test", "--exec=echo", "."}, false, "-exec"},
+		{"go build --toolexec", "", []string{"go", "build", "--toolexec", "sh", "."}, false, "-toolexec"},
+		{"go vet --vettool", "", []string{"go", "vet", "--vettool=x", "."}, false, "-vettool"},
 		{"go mod tidy", "", []string{"go", "mod", "tidy"}, true, ""},
 		{"go mod edit", "", []string{"go", "mod", "edit", "-replace", "x=y"}, false, "go mod tidy"},
 		{"go get", "", []string{"go", "get", "example.com/x"}, false, "only allowed with"},
@@ -57,22 +64,23 @@ func TestCheckCommand(t *testing.T) {
 		{"gofmt -w over go.mod", "", []string{"gofmt", "-w", "go.mod"}, false, "protected"},
 
 		// rust, node, python
-		{"cargo test", "", []string{"cargo", "test"}, true, ""},
+		{"cargo test outside its family", "", []string{"cargo", "test"}, false, "only the session's test command"},
+		{"cargo fmt is always fine", "", []string{"cargo", "fmt"}, true, ""},
 		{"cargo install", "", []string{"cargo", "install", "ripgrep"}, false, "only allowed with"},
-		{"npm test", "", []string{"npm", "test"}, true, ""},
-		{"npm run", "", []string{"npm", "run", "lint"}, true, ""},
+		{"npm test outside its family", "", []string{"npm", "test"}, false, "only the session's test command"},
+		{"npm run is a shell script", "", []string{"npm", "run", "lint"}, false, "only allowed with"},
 		{"npm install", "", []string{"npm", "install", "left-pad"}, false, "only allowed with"},
 		{"npx", "", []string{"npx", "some-pkg"}, false, "not on the allowlist"},
-		{"node script", "", []string{"node", "index.js"}, true, ""},
-		{"node -e", "", []string{"node", "-e", "require('fs')"}, false, "inline code"},
-		{"node --eval=", "", []string{"node", "--eval=1"}, false, "inline code"},
-		{"node script flag after", "", []string{"node", "index.js", "-e"}, true, ""},
-		{"pytest", "", []string{"pytest", "-q"}, true, ""},
-		{"python script", "", []string{"python3", "main.py"}, true, ""},
-		{"python -m pytest", "", []string{"python", "-m", "pytest"}, true, ""},
-		{"python -m pip", "", []string{"python", "-m", "pip", "install", "x"}, false, "pytest and unittest"},
-		{"python -c", "", []string{"python3", "-c", "print(1)"}, false, "inline code"},
-		{"python bundled -Bc", "", []string{"python3", "-Bc", "print(1)"}, false, "inline code"},
+		{"node script", "", []string{"node", "index.js"}, false, "not on the allowlist"},
+		{"node -e", "", []string{"node", "-e", "require('fs')"}, false, "not on the allowlist"},
+		{"node flag value hides -e", "", []string{"node", "--require", "x.js", "-e", "1"}, false, "not on the allowlist"},
+		{"pytest outside its family", "", []string{"pytest", "-q"}, false, "only the session's test command"},
+		{"python script", "", []string{"python3", "main.py"}, false, "python is only allowed as"},
+		{"python -m pytest outside its family", "", []string{"python", "-m", "pytest"}, false, "only the session's test command"},
+		{"python -m pip", "", []string{"python", "-m", "pip", "install", "x"}, false, "python is only allowed as"},
+		{"python -c", "", []string{"python3", "-c", "print(1)"}, false, "python is only allowed as"},
+		{"python bundled -Bc", "", []string{"python3", "-Bc", "print(1)"}, false, "python is only allowed as"},
+		{"python flag value hides -c", "", []string{"python3", "-W", "ignore", "-c", "print(1)"}, false, "python is only allowed as"},
 		{"pip", "", []string{"pip", "install", "x"}, false, "not on the allowlist"},
 
 		// git
@@ -124,7 +132,7 @@ func TestCheckCommand(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := CheckCommand(root, filepath.Join(root, c.dir), c.argv, nil)
+			got := CheckCommand(root, filepath.Join(root, c.dir), c.argv, goTest)
 			if got.Safe != c.safe {
 				t.Fatalf("CheckCommand(%q) safe = %v (reason %q), want %v", c.argv, got.Safe, got.Reason, c.safe)
 			}
@@ -149,7 +157,7 @@ func TestCheckCommand_SymlinkOutIsCaught(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "out")); err != nil {
 		t.Fatal(err)
 	}
-	got := CheckCommand(root, root, []string{"cat", "out/secret"}, nil)
+	got := CheckCommand(root, root, []string{"cat", "out/secret"}, goTest)
 	if got.Safe {
 		t.Fatal("cat through a symlink that leaves the project was allowed")
 	}
@@ -168,5 +176,42 @@ func TestIsTestFile(t *testing.T) {
 		if IsTestFile(p) {
 			t.Errorf("IsTestFile(%q) = true, want false", p)
 		}
+	}
+}
+
+// A test runner passes only when it is the session's own test command: that
+// is the one way code the model wrote may run without asking.
+func TestCheckCommand_TestRunnersFollowTheTestCommand(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		name string
+		argv []string
+		test []string
+		safe bool
+	}{
+		{"go test with go", []string{"go", "test", "./..."}, goTest, true},
+		{"go test with make", []string{"go", "test", "./..."}, []string{"make", "test"}, false},
+		{"go test with no command", []string{"go", "test"}, nil, false},
+		{"go build needs no family", []string{"go", "build", "./..."}, nil, true},
+		{"cargo test with cargo", []string{"cargo", "test"}, []string{"cargo", "test"}, true},
+		{"cargo build with cargo", []string{"cargo", "build"}, []string{"cargo", "test"}, true},
+		{"cargo build with go runs build.rs", []string{"cargo", "build"}, goTest, false},
+		{"npm test with npm", []string{"npm", "test"}, []string{"npm", "test"}, true},
+		{"yarn test with pnpm", []string{"yarn", "test"}, []string{"pnpm", "test"}, true},
+		{"npm run with npm", []string{"npm", "run", "lint"}, []string{"npm", "test"}, false},
+		{"pytest with pytest", []string{"pytest", "-q"}, []string{"python", "-m", "pytest"}, true},
+		{"python -m pytest with pytest", []string{"python3", "-m", "pytest", "-q"}, []string{"pytest"}, true},
+		{"python -m unittest with unittest", []string{"python", "-m", "unittest"}, []string{"python", "-m", "unittest"}, true},
+		{"python -m unittest with pytest", []string{"python", "-m", "unittest"}, []string{"pytest"}, false},
+		{"python flag before -m", []string{"python", "-B", "-m", "pytest"}, []string{"pytest"}, false},
+		{"python script with pytest", []string{"python", "conftest.py"}, []string{"pytest"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := CheckCommand(root, root, c.argv, c.test)
+			if got.Safe != c.safe {
+				t.Errorf("CheckCommand(%q, test %q) safe = %v (reason %q), want %v", c.argv, c.test, got.Safe, got.Reason, c.safe)
+			}
+		})
 	}
 }

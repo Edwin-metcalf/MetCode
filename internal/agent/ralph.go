@@ -56,6 +56,9 @@ type RalphConfig struct {
 	// get; OnIteration after it ends. Both are for the UI and may be nil.
 	BeforeIteration func(k, max int, note string)
 	OnIteration     func(RalphIteration)
+	// AfterPreRun gets the test run made before iteration 1, so the UI can
+	// warn when the tests already pass. May be nil.
+	AfterPreRun func(verify.Result)
 }
 
 // RalphIteration is what one iteration did, reported through OnIteration.
@@ -129,6 +132,9 @@ func (a *Agent) Ralph(ctx context.Context, cfg RalphConfig) (RalphResult, error)
 		return res, err
 	}
 	res.PreRunPassed = last.Passed
+	if cfg.AfterPreRun != nil {
+		cfg.AfterPreRun(last)
+	}
 	// tests that already pass prove nothing about the goal: a pass only counts
 	// once something was actually changed
 	needEdit := last.Passed

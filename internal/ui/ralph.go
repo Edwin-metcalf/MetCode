@@ -17,6 +17,7 @@ import (
 	"github.com/Edwin-metcalf/MetCode/internal/ollama"
 	"github.com/Edwin-metcalf/MetCode/internal/prompt"
 	"github.com/Edwin-metcalf/MetCode/internal/tools"
+	"github.com/Edwin-metcalf/MetCode/internal/verify"
 )
 
 // ralphMode is how much a Ralph run asks before acting.
@@ -216,8 +217,7 @@ func (c *CLI) runRalph(args ralphArgs, history *[]ollama.Message) {
 	// the gate showed the test command, so a yes covers it, pre-run included
 	a.ApproveTests()
 
-	debug := os.Getenv("METCODE_DEBUG") == "1" // DEBUG-RALPH
-	restore := installRalphHooks(args.mode, a.Root, testCmd, debug)
+	restore := installRalphHooks(args.mode, a.Root, testCmd)
 	defer restore()
 
 	var changed []string
@@ -231,9 +231,15 @@ func (c *CLI) runRalph(args ralphArgs, history *[]ollama.Message) {
 				so = strings.Join(changed, ", ")
 			}
 			fmt.Printf("[ralph] iteration %d/%d · changed so far: %s\n", k, n, so)
-			if debug { // DEBUG-RALPH
-				fmt.Printf("[ralph-debug] prompt chars: system=%d user=%d\n[ralph-debug] note:\n%s\n", len(workerPrompt), len(args.goal)+2+len(note), note) // DEBUG-RALPH
-			} // DEBUG-RALPH
+			debugf("prompt chars: system=%d user=%d", len(workerPrompt), len(args.goal)+2+len(note))
+			debugf("note:\n%s", note)
+		},
+		AfterPreRun: func(res verify.Result) {
+			if res.Passed {
+				fmt.Println("[ralph] tests already pass before any change: a pass will only count after an edit")
+				return
+			}
+			fmt.Println("[ralph] tests fail before the first iteration")
 		},
 		OnIteration: func(it agent.RalphIteration) {
 			for _, p := range it.Edited {
@@ -263,9 +269,8 @@ func (c *CLI) runRalph(args ralphArgs, history *[]ollama.Message) {
 
 	summary := ralphSummary(res, runErr)
 	fmt.Println(summary)
-	if debug { // DEBUG-RALPH
-		fmt.Printf("[ralph-debug] stop=%s err=%v iterations=%d calls=%d prompt_tok=%d out_tok=%d wall=%s\n", res.Stop, runErr, res.Iterations, res.Stats.Calls, res.Stats.PromptTokens, res.Stats.OutputTokens, res.Stats.WallTime.Round(time.Millisecond)) // DEBUG-RALPH
-	} // DEBUG-RALPH
+	debugf("stop=%s err=%v iterations=%d calls=%d prompt_tok=%d out_tok=%d wall=%s",
+		res.Stop, runErr, res.Iterations, res.Stats.Calls, res.Stats.PromptTokens, res.Stats.OutputTokens, res.Stats.WallTime.Round(time.Millisecond))
 
 	if path, err := saveRalphTranscript(args, testCmd, a.Model, res, summary); err != nil {
 		fmt.Println("ralph: could not save the transcript:", err)
@@ -282,15 +287,13 @@ func (c *CLI) runRalph(args ralphArgs, history *[]ollama.Message) {
 // installRalphHooks swaps the approval hooks for the run's mode and returns a
 // function that puts the old ones back. The agent never sees modes: it calls
 // the same hooks it always does.
-func installRalphHooks(mode ralphMode, root string, testCmd []string, debug bool) func() {
+func installRalphHooks(mode ralphMode, root string, testCmd []string) func() {
 	oldApprove, oldApproveCmd, oldBlock := tools.Approve, tools.ApproveCommand, tools.BlockCommand
 	restore := func() { tools.Approve, tools.ApproveCommand, tools.BlockCommand = oldApprove, oldApproveCmd, oldBlock }
 
 	check := func(dir string, argv []string) tools.Verdict {
 		v := tools.CheckCommand(root, dir, argv, testCmd)
-		if debug { // DEBUG-RALPH
-			fmt.Printf("[ralph-debug] catcher %q -> safe=%v %s\n", argv, v.Safe, v.Reason) // DEBUG-RALPH
-		} // DEBUG-RALPH
+		debugf("catcher %q -> safe=%v %s", argv, v.Safe, v.Reason)
 		return v
 	}
 
@@ -389,6 +392,17 @@ func gitWarnings(root string) []string {
 		return []string{"uncommitted changes in the working tree: Ralph's edits will mix with them"}
 	}
 	return nil
+}
+
+// debugf prints one [ralph-debug] line when METCODE_DEBUG=1. Every Ralph debug
+// line goes through here, so changing or removing the debug output later is a
+// change to this one function. The variable is read on each call, so it can be
+// flipped in a test without restarting anything.
+func debugf(format string, args ...any) {
+	if os.Getenv("METCODE_DEBUG") != "1" {
+		return
+	}
+	fmt.Printf("[ralph-debug] "+format+"\n", args...)
 }
 
 // isYes reads a y/n answer the way the edit and command prompts do.
