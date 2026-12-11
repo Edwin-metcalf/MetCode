@@ -59,6 +59,10 @@ type Agent struct {
 	testsRan          bool
 	lastTestsPassed   bool
 	changedSinceTests bool
+
+	// noPlanTools leaves create_plan and update_plan out of requests. Ralph sets
+	// it for its iterations: a fresh context per iteration would lose the plan.
+	noPlanTools bool
 }
 
 type TurnStats struct {
@@ -76,6 +80,12 @@ type TurnStats struct {
 	GenTime         time.Duration
 	LoadTime        time.Duration
 	WallTime        time.Duration
+
+	// Edited lists the paths of edit_file calls that applied, in order (a
+	// declined edit is not here). LastEditErr is the last edit_file error,
+	// clipped. Ralph builds its harness note from both.
+	Edited      []string
+	LastEditErr string
 }
 
 // exported to bench
@@ -273,10 +283,13 @@ func (a *Agent) runTurn(ctx context.Context, history *[]ollama.Message, userInpu
 						awaitingFix = false
 						if result.Content != "Edit canceled by user" {
 							pendingVerify = true
+							path, _ := call.Function.Arguments["path"].(string)
+							stats.Edited = append(stats.Edited, path)
 						}
 					}
 				} else if call.Function.Name == "edit_file" {
 					lastEditErr = clip(result.Content, 240)
+					stats.LastEditErr = lastEditErr
 				}
 				*history = append(*history, result)
 			}

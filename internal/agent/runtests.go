@@ -100,18 +100,25 @@ func (a *Agent) testsAvailable() bool {
 	return len(a.testCommand) > 0 && !a.testsDeclined
 }
 
-// requestTools is tools.All, minus run_tests when it cannot run. A tool that can
-// only ever answer with an error is a trap for small models. It returns a copy
-// and never edits tools.All, which is shared package state.
+// requestTools is tools.All, minus run_tests when it cannot run and minus the
+// plan tools inside Ralph. A tool that can only ever answer with an error is a
+// trap for small models. It returns a copy and never edits tools.All, which is
+// shared package state.
 func (a *Agent) requestTools() []ollama.Tool {
-	if a.testsAvailable() {
+	dropTests := !a.testsAvailable()
+	if !dropTests && !a.noPlanTools {
 		return tools.All
 	}
 	out := make([]ollama.Tool, 0, len(tools.All))
 	for _, t := range tools.All {
-		if t.Function.Name != runTestsTool {
-			out = append(out, t)
+		name := t.Function.Name
+		if dropTests && name == runTestsTool {
+			continue
 		}
+		if a.noPlanTools && (name == "create_plan" || name == "update_plan") {
+			continue
+		}
+		out = append(out, t)
 	}
 	return out
 }
