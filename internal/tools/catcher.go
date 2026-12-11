@@ -79,10 +79,12 @@ var commandRules = map[string]cmdRule{
 
 // CheckCommand decides whether argv may run without asking. root is the
 // project root and dir the directory the command runs in (already inside root).
+// testCommand is the session's test command; the files that configure it are
+// treated like test files (see IsTestSetupFile). nil means none.
 //
 // argv[0] is split on spaces first: models often put the whole command in the
 // command field ("go test ./..."), and it should be judged as a person reads it.
-func CheckCommand(root, dir string, argv []string) Verdict {
+func CheckCommand(root, dir string, argv, testCommand []string) Verdict {
 	if len(argv) == 0 {
 		return caught("the command is empty")
 	}
@@ -134,7 +136,7 @@ func CheckCommand(root, dir string, argv []string) Verdict {
 	}
 	if writes {
 		for _, arg := range args {
-			if reason := checkWriteTarget(arg); reason != "" {
+			if reason := checkWriteTarget(root, dir, arg, testCommand); reason != "" {
 				return caught(fmt.Sprintf("%s would change %s", name, reason))
 			}
 		}
@@ -184,8 +186,9 @@ func checkPathArg(root, dir, arg string) string {
 }
 
 // checkWriteTarget catches a write to a file edit_file would refuse: protected
-// files, and test files, which are what verify trusts.
-func checkWriteTarget(arg string) string {
+// files, anything inside .git, and the test files and test setup that verify
+// trusts. Called after checkPathArg, so p is known to stay inside root.
+func checkWriteTarget(root, dir, arg string, testCommand []string) string {
 	p := pathPart(arg)
 	if p == "" {
 		return ""
@@ -193,10 +196,27 @@ func checkWriteTarget(arg string) string {
 	if isProtected(p) {
 		return fmt.Sprintf("%s, a protected file", filepath.Base(p))
 	}
+	if rel, err := filepath.Rel(root, filepath.Join(dir, p)); err != nil || inGitDirRel(root, rel) {
+		return fmt.Sprintf("%s, inside .git", p)
+	}
 	if IsTestFile(p) {
 		return fmt.Sprintf("%s, a test file", filepath.Base(p))
 	}
+	if IsTestSetupFile(p, testCommand) {
+		return fmt.Sprintf("%s, which defines how the tests run", filepath.Base(p))
+	}
 	return ""
+}
+
+// inGitDirRel runs the edit_file .git check on a root-relative path, resolving
+// it first so a symlink to .git is seen. A path that cannot be resolved counts
+// as inside: the caller is about to refuse a write, so unsure means no.
+func inGitDirRel(root, rel string) bool {
+	resolved, err := resolveSafePath(root, rel)
+	if err != nil {
+		return true
+	}
+	return inGitDir(root, rel, resolved)
 }
 
 // IsTestFile reports whether path names a test file by the common conventions.
@@ -216,6 +236,33 @@ func IsTestFile(path string) bool {
 		}
 	}
 	return strings.HasSuffix(base, ".spec.js") || strings.HasSuffix(base, ".spec.ts")
+}
+
+// pytestSetup are the files that change what pytest collects or how it judges:
+// addopts = -k nothing in any of the config files skips every test.
+var pytestSetup = []string{"conftest.py", "pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini"}
+
+// IsTestSetupFile reports whether path configures testCommand, so editing it
+// could make a failing suite pass without fixing anything: the Makefile for
+// make, package.json for npm/yarn/pnpm, the pytest config and conftest.py for
+// pytest. go and cargo add nothing (go.mod is already protected). Matched by
+// base name like isProtected, so a nested tests/conftest.py counts too.
+func IsTestSetupFile(path string, testCommand []string) bool {
+	if len(testCommand) == 0 {
+		return false
+	}
+	base := filepath.Base(path)
+	switch filepath.Base(testCommand[0]) {
+	case "make":
+		return base == "Makefile"
+	case "npm", "yarn", "pnpm":
+		return base == "package.json"
+	}
+	// pytest as the command or anywhere in it: python -m pytest, uv run pytest
+	if slices.Contains(testCommand, "pytest") || filepath.Base(testCommand[0]) == "pytest" {
+		return slices.Contains(pytestSetup, base)
+	}
+	return false
 }
 
 // checkGo: go mod only for tidy, and go env only to read (-w/-u write the

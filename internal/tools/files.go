@@ -28,6 +28,33 @@ func isProtected(path string) bool {
 	return protectedFiles[filepath.Base(path)]
 }
 
+// inGitDir reports whether a write would land inside a .git directory, where
+// config like core.fsmonitor or diff.external makes git status and git diff run
+// any program. Both spellings are checked: requested as the model sent it, and
+// resolved (from resolveSafePath) so a symlink to .git cannot hide it.
+func inGitDir(root, requested, resolved string) bool {
+	if hasGitSegment(requested) {
+		return true
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return true
+	}
+	rel, err := filepath.Rel(absRoot, resolved)
+	return err != nil || hasGitSegment(rel)
+}
+
+// hasGitSegment reports whether any element of path is .git. Case is ignored
+// because the default macOS filesystem opens .GIT/config as .git/config.
+func hasGitSegment(path string) bool {
+	for _, seg := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if strings.EqualFold(seg, ".git") {
+			return true
+		}
+	}
+	return false
+}
+
 // arg state tells what happened when looking up a tool argument. Missing and wrong type
 // are seperate erros. So this helps tell the model a better return message.
 type argState int
@@ -107,6 +134,9 @@ func editFileHelper(call *ollama.ToolCall, root string) ollama.Message {
 	path, err := resolveSafePath(root, path)
 	if err != nil {
 		return unsafePathError(root, requested, err)
+	}
+	if inGitDir(root, requested, path) {
+		return ollama.Message{Role: "tool", Content: "error: files inside .git cannot be edited"}
 	}
 
 	// Two payload shapes share this handler. old_text + new_text replaces a

@@ -124,7 +124,7 @@ func TestCheckCommand(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := CheckCommand(root, filepath.Join(root, c.dir), c.argv)
+			got := CheckCommand(root, filepath.Join(root, c.dir), c.argv, nil)
 			if got.Safe != c.safe {
 				t.Fatalf("CheckCommand(%q) safe = %v (reason %q), want %v", c.argv, got.Safe, got.Reason, c.safe)
 			}
@@ -149,7 +149,7 @@ func TestCheckCommand_SymlinkOutIsCaught(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "out")); err != nil {
 		t.Fatal(err)
 	}
-	got := CheckCommand(root, root, []string{"cat", "out/secret"})
+	got := CheckCommand(root, root, []string{"cat", "out/secret"}, nil)
 	if got.Safe {
 		t.Fatal("cat through a symlink that leaves the project was allowed")
 	}
