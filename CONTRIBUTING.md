@@ -50,14 +50,14 @@ There is no linter config; `make check` is the whole contract. Keep pull request
 cmd/metcode/           entry point: wires everything together
 cmd/metbench/          benchmark command line: validate, run, report
 bench/                 task fixtures (bench/tasks) and results (bench/results)
-internal/agent/        the model <-> tool loop for a single turn
+internal/agent/        the model <-> tool loop for a single turn, and the Ralph loop that reruns it
 internal/ollama/       Ollama API types and HTTP client (the only code that knows the wire format)
 internal/bench/        benchmark engine: tasks, workspace, grading, runs, reports
 internal/tools/        tool definitions and handlers, path safety
 internal/plan/         plan step types (a bare data type, no logic)
 internal/conversation/ saving and loading chat history
-internal/prompt/       embedded default system prompt and loader
-internal/ui/           banner, spinner, slash commands, input loop
+internal/prompt/       embedded default system prompt, Ralph worker prompt, and loaders
+internal/ui/           banner, spinner, slash commands, input loop, /ralph
 internal/verify/       runs a command and reports whether it passed
 ```
 
@@ -97,8 +97,11 @@ These are known and cause it to work any fix's would need larger discussion.
 - **File creation goes through `edit_file`** To save tokens and simplify for small models create_file
   was combined with edit_file. Edit file with an empty old_text creates the file (and parent directories). 
   An existing file is only written when old_text matches exacly once, so a normal edit cannot silently 
-  truncate it. Check `isProtected` in any new handler that writes; protected files match on
-  basename only.
+  truncate it. Check `isProtected` and `inGitDir` in any new handler that writes; protected files
+  match on basename only, and nothing inside `.git` may be written.
+- **Test files are read-only while verify is on** (`refuseTestEdit`, using `tools.IsTestFile`), and
+  so is the file that defines the test command (`tools.IsTestSetupFile`). `/ralph` always turns
+  verify on, and its command catcher (`tools.CheckCommand`) refuses the same writes.
 - **Only the first tool call per assistant message runs** (`firstCallOnly`). Extra calls in the
   same message are dropped silently.
 - **Plan state lives on `Agent.Plan`, not in history**, so the two are cleared separately; `/clear` resets both.

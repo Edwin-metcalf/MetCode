@@ -26,6 +26,7 @@ Local AI. Your Terminal. Your machines.
 - [Model notes](#model-notes)
 - [Setup Guide](#setup-guide)
 - [Commands](#commands)
+- [Ralph Loop](#ralph-loop)
 - [Model Safeguards](#model-safeguards)
 - [Project layout](#project-layout)
 - [Development](#development)
@@ -57,7 +58,9 @@ Sections of MetCode are featured in the XERJ corpus.
 - **Robust Tool Calls** Recovers many tool calls that small models write as plain text, so a model that fumbles the format still gets the work done
 - **Command Execution** Can run shell commands in your directory
 - **Running Tests** The model can run your tests and read the failures. MetCode picks the command from your project (`go.mod`, `Cargo.toml`, a `package.json` test script, pytest config, or a Makefile `test:` target) and asks once per session before the first run; `/verify <command>` sets it yourself
-- **Confirmation Before Changes** Every edit and command execution shows a diff and only completes after user input
+- **Confirmation Before Changes** In chat, every edit and command execution shows a diff and only completes after user input
+- **Ralph Loop** `/ralph <goal>` reruns a goal in a fresh context each time until your tests pass, so a small model is never stuck in a full context window. You choose how much it asks first
+- **Interrupt with Ctrl-C** Stops the current request and gives you the prompt back without losing the session; a second Ctrl-C quits
 - **Planning** for multi step tasks the model can write and update a plan as it works
 - **Customizable system Prompt** Edit '~/.metcode/system_prompt.md' to change MetCode's behavior across all projects
 - **Smart Compaction** `/compact` summarizes long conversations to free up context, built to keep file paths, decisions, and errors even with a small context window
@@ -192,7 +195,9 @@ metcode
 ```
 
 On first run, MetCode create `'~/.metcode/'` and populates 'system_prompt.md' with a sensible default. Edit that to whatever you want and the changes will apply next run.
-Conversations are also stored in `'~/.metcode/conversations/'`.
+Conversations are also stored in `'~/.metcode/conversations/'`, and `/ralph` run transcripts in `'~/.metcode/ralph/'`.
+
+Press Ctrl-C while the model is working to stop that request and get the prompt back. Press it again to quit. At a y/n prompt the stop takes effect once you press Enter.
 
 To stop chatting type `exit` or `quit`. `/exit` and `/quit` do the same thing and are listed in `/help`.
 
@@ -211,6 +216,40 @@ Type any of these at the prompt (not sent to the model):
 | `/clear`        | Clears the current conversation and the current plan, keeping only the system prompt    |
 | `/compact`      | Summarizes the conversation to free up context (keeps file paths, decisions, errors)    |
 | `/verify <cmd>` | Runs `<cmd>` after every edit and lets the model run it as its tests without asking. `/verify off` turns that off and goes back to the detected command, `/verify` shows the current one |
+| `/ralph <goal>` | Runs the [Ralph Loop](#ralph-loop) on a goal. `/ralph @file` reads the goal from a file in the project; `-n N` and `--mode M` before the goal change one run |
+| `/ralph mode [confirm\|start\|auto]` | Shows or sets how much `/ralph` asks before acting, for this session (default `start`) |
+| `/ralph status` | Shows the Ralph mode, limits and test command |
+
+---
+
+## Ralph Loop
+
+Small models get worse as the context fills up. The Ralph Loop works around that: instead of one long conversation, MetCode runs the same goal over and over, and every attempt starts from a clean context. Only your files carry over, plus a short status note MetCode writes itself.
+
+```
+/ralph fix the failing tests in scores.go
+/ralph -n 8 --mode auto @TASK.md
+```
+
+How it works:
+
+- **Your tests decide when it is done, not the model.** MetCode runs your test command before the first attempt and after every one. `/ralph` needs a test command: the detected one, or one you set with `/verify`. It works best when a failing test defines the goal.
+- **Each attempt gets a status note** with the attempt number, the files changed so far, what the last attempt did, and the trimmed test output with the first failure on top.
+- **It stops** when the tests pass, after 5 attempts (`-n` changes it), after 3 attempts in a row without an applied edit, on Ctrl-C, or if Ollama stops answering. If the tests already passed before it started, a pass only counts after at least one edit.
+- **Tests stay read-only** for the whole run: test files and the files that define how the tests run (a `Makefile` for `make test`, `package.json` for `npm test`, pytest config and `conftest.py` for pytest) can't be edited, so the model can't pass by changing the tests.
+- **When it ends**, one summary line goes into your conversation and the whole run is saved to `~/.metcode/ralph/`.
+
+Modes:
+
+| Mode | Edits | Commands | Asks before starting |
+|---|---|---|---|
+| `confirm` | asks every time | asks every time, with a warning for risky ones | yes |
+| `start` (default) | applied without asking | safe commands run, risky ones ask | yes |
+| `auto` | applied without asking | safe commands run, risky ones are refused | no, and it only runs a test command you set or already approved |
+
+"Safe" means on a built-in list (`go test`, `cargo test`, `npm test`, `pytest`, `ls`, `cat`, `grep`, read-only `git`, and similar) with every argument inside the project. Anything that deletes, installs, uses the network, starts a shell, or writes to a test, protected or `.git` file counts as risky. **This is not a sandbox:** your tests run code the model wrote. Run `/ralph` in a git repository with your work committed, so you can see and undo what it did; MetCode warns you before starting when that is not the case.
+
+The worker prompt each attempt starts from is built in. To change it, create `~/.metcode/ralph_prompt.md` yourself; MetCode never writes that file and tells you when it is using yours. `METCODE_DEBUG=1 metcode` prints each status note and every safe-list decision.
 
 ---
 
@@ -219,13 +258,13 @@ Type any of these at the prompt (not sent to the model):
 Models can make mistakes, here are guardrails to minimize damage.
 
 - **Sandboxed File Tools** File tools resolve paths against the directory you launched from, following symlinks, and reject anything that ends up outside it. Search skips symlinks, hidden files and folders like `.git` and `.env`, and `node_modules` unless you name them directly.
-- **You Approve Every Change** Edits show a diff and commands are shown before they run. Nothing is applied until you confirm.
-- **Protected Files** The model cannot edit `go.mod`, `go.sum`, `main_test.go` or `system_prompt.md`. Other test files are not protected.
+- **You Approve Every Change** Edits show a diff and commands are shown before they run. Nothing is applied until you confirm. The exception is `/ralph` in `start` or `auto` mode, which you agree to when it starts (see [Ralph Loop](#ralph-loop)).
+- **Protected Files** The model cannot edit `go.mod`, `go.sum`, `main_test.go` or `system_prompt.md`, or anything inside a `.git` folder. While `/verify` or `/ralph` is checking its work, test files (`*_test.go`, `test_*.py`, `*.test.ts` and similar) and the files that define the test command are read-only too.
 - **Limits on Runaway Loops** A single turn stops after a fixed number of tool-call rounds, or after repeated failing tool calls
 - **Tolerant of Malformed Tool calls** If a model returns a tool call as text or in an unexpected format, MetCode tries to detect them and run them. Unknown tools are never executed.
 
 Use your discretion: MetCode will run any command you approve. Commands start in your launch directory and absolute
-command paths are rejected, but the arguments are not sandboxed, so an approved command can still read or change files outside the project (for example `cat ../other-project/file`).
+command paths are rejected, but the arguments are not sandboxed, so an approved command can still read or change files outside the project (for example `cat ../other-project/file`). Inside `/ralph`, arguments that point outside the project make a command risky, so it asks or is refused.
 
 ## Project layout
 
@@ -233,14 +272,14 @@ command paths are rejected, but the arguments are not sandboxed, so an approved 
 cmd/metcode/          entry point: wires everything together
 cmd/metbench/         benchmark command line: validate, run, report
 bench/                task fixtures (bench/tasks) and results (bench/results)
-internal/agent/       the model <-> tool loop, tool-call normalization, and conversation compaction
+internal/agent/       the model <-> tool loop, the Ralph loop around it, tool-call normalization, and conversation compaction
 internal/bench/       benchmark engine: tasks, workspace, grading, runs, reports
 internal/ollama/      Ollama API types and HTTP client
 internal/tools/       tool definitions and handlers, path safety
 internal/plan/        plan step types
 internal/conversation/ saving and loading chat history
-internal/prompt/      embedded default system prompt and loader
-internal/ui/          banner, spinner, slash commands, input loop
+internal/prompt/      embedded default system prompt, Ralph worker prompt, and loaders
+internal/ui/          banner, spinner, slash commands, input loop, /ralph
 ```
 
 ## Development
@@ -264,6 +303,9 @@ Each fixture under `bench/tasks` has its own `go.mod`, so `go build ./...` and `
 - `run_command` and file tools are jailed to the launch directory (see Model Safeguards).
 - `run_command` stops a command after 2 minutes. Only the command itself is killed: a process it started (like the test binary under `go test`) can keep running until it exits on its own.
 - Editing the repo's `system_prompt.md` won't affect users who already ran MetCode once
+- If the Ollama host can't be reached and doesn't refuse the connection (for example a remote server over a VPN that is down), MetCode waits up to 2 minutes at startup before it exits
+- Ctrl-C can't interrupt a y/n prompt that is waiting for input; the stop happens after Enter, or press Ctrl-C again to quit
+- The `/ralph` safe list stops obviously risky commands, it does not sandbox code: the tests run whatever the model wrote. Rust unit tests that live inside source files can't be recognized as tests, so they are not locked
 - `/compact` only shows the summarizer the start and end of long tool results, so details from the middle of a large file are lost unless the model mentioned them(In the response to the user). File paths are kept, so the model can re-read the file if needed
 
 ## Contributing
