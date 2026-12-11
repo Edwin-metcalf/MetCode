@@ -1,0 +1,288 @@
+package tools
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Verdict is what CheckCommand decided. Reason is empty when Safe; otherwise it
+// is one short sentence, shown to the user when a caught command asks first and
+// sent to the model after "error: command blocked: " when it is refused.
+type Verdict struct {
+	Safe   bool
+	Reason string
+}
+
+// cmdRule says what one allowlisted binary may do.
+type cmdRule struct {
+	// subcommands, when set, must contain args[0]. A leading flag (git -C dir
+	// status) is caught rather than parsed: global flags can move the command
+	// out of the root or change what it runs.
+	subcommands []string
+	// deny lists flags that make the command run another program or reach
+	// outside the project. Matches the flag itself and its --flag=value form.
+	deny []string
+	// writes marks a command that can change the files it names, so every
+	// argument is checked against the protected files and the test files.
+	writes bool
+	// writeFlags turn an otherwise read-only command into a write (go build -o).
+	writeFlags []string
+	// check is for rules a flag list cannot say, like python -c.
+	check func(args []string) string
+}
+
+// commandRules is the allowlist. Anything not here is caught. It is not a
+// sandbox: Ralph runs code the model writes (go test runs the tests it can
+// edit), so this stops obviously dangerous commands, not hostile code.
+var commandRules = map[string]cmdRule{
+	// read and inspect
+	"ls": {}, "cat": {}, "head": {}, "tail": {}, "wc": {}, "grep": {},
+	"diff": {}, "file": {}, "stat": {}, "pwd": {}, "echo": {}, "which": {},
+	"rg":   {deny: []string{"--pre"}},
+	"tree": {writeFlags: []string{"-o"}},
+	"find": {deny: []string{"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}},
+
+	// go: -exec, -toolexec and -vettool run an arbitrary program
+	"go": {
+		subcommands: []string{"test", "build", "vet", "fmt", "run", "list", "version", "env", "mod"},
+		deny:        []string{"-exec", "-toolexec", "-vettool"},
+		writeFlags:  []string{"-o"},
+		check:       checkGo,
+	},
+	"gofmt": {writes: true},
+
+	"cargo": {subcommands: []string{"test", "build", "check", "fmt", "clippy", "run"}},
+
+	"npm":  {subcommands: []string{"test", "run"}},
+	"yarn": {subcommands: []string{"test", "run"}},
+	"pnpm": {subcommands: []string{"test", "run"}},
+	"node": {check: checkNode},
+
+	"pytest":  {},
+	"python":  {check: checkPython},
+	"python3": {check: checkPython},
+
+	// git: read-only subcommands. --output writes a file, -O runs a pager.
+	"git": {
+		subcommands: []string{"status", "diff", "log", "show", "blame", "ls-files", "grep"},
+		deny:        []string{"--open-files-in-pager", "--ext-diff"},
+		writeFlags:  []string{"--output"},
+		check:       checkGit,
+	},
+
+	// files: write inside the project, but never over the judge
+	"mkdir": {writes: true}, "touch": {writes: true},
+	"cp": {writes: true}, "mv": {writes: true},
+}
+
+// CheckCommand decides whether argv may run without asking. root is the
+// project root and dir the directory the command runs in (already inside root).
+//
+// argv[0] is split on spaces first: models often put the whole command in the
+// command field ("go test ./..."), and it should be judged as a person reads it.
+func CheckCommand(root, dir string, argv []string) Verdict {
+	if len(argv) == 0 {
+		return caught("the command is empty")
+	}
+	parts := append(strings.Fields(argv[0]), argv[1:]...)
+	if len(parts) == 0 {
+		return caught("the command is empty")
+	}
+	name, args := parts[0], parts[1:]
+
+	if strings.ContainsAny(name, `/\`) {
+		return caught(fmt.Sprintf("%s is a path, only allowlisted commands run by name", name))
+	}
+	rule, ok := commandRules[name]
+	if !ok {
+		return caught(fmt.Sprintf("%s is not on the allowlist", name))
+	}
+
+	if rule.subcommands != nil {
+		if len(args) == 0 || !slices.Contains(rule.subcommands, args[0]) {
+			return caught(fmt.Sprintf("%s is only allowed with: %s", name, strings.Join(rule.subcommands, ", ")))
+		}
+	}
+	for _, arg := range args {
+		for _, f := range rule.deny {
+			if flagIs(arg, f) {
+				return caught(fmt.Sprintf("%s %s can run another program or reach outside the project", name, f))
+			}
+		}
+	}
+	if rule.check != nil {
+		if reason := rule.check(args); reason != "" {
+			return caught(reason)
+		}
+	}
+
+	for _, arg := range args {
+		if reason := checkPathArg(root, dir, arg); reason != "" {
+			return caught(reason)
+		}
+	}
+
+	writes := rule.writes
+	for _, arg := range args {
+		for _, f := range rule.writeFlags {
+			if flagIs(arg, f) {
+				writes = true
+			}
+		}
+	}
+	if writes {
+		for _, arg := range args {
+			if reason := checkWriteTarget(arg); reason != "" {
+				return caught(fmt.Sprintf("%s would change %s", name, reason))
+			}
+		}
+	}
+	return Verdict{Safe: true}
+}
+
+func caught(reason string) Verdict { return Verdict{Reason: reason} }
+
+// flagIs reports whether arg is flag f, alone or as f=value.
+func flagIs(arg, f string) bool {
+	return arg == f || strings.HasPrefix(arg, f+"=")
+}
+
+// pathPart is the part of an argument that may be a path: the whole thing, or
+// the value of a --flag=value. A bare flag has none.
+func pathPart(arg string) string {
+	if strings.HasPrefix(arg, "-") {
+		if _, v, ok := strings.Cut(arg, "="); ok {
+			return v
+		}
+		return ""
+	}
+	return arg
+}
+
+// checkPathArg catches an argument that points outside the project: absolute,
+// home-relative, or escaping the root once resolved from dir (x/../y is fine,
+// ../../etc is not). There is no shell, so ~ is never expanded by MetCode, but
+// some programs expand it themselves.
+func checkPathArg(root, dir, arg string) string {
+	p := pathPart(arg)
+	if p == "" {
+		return ""
+	}
+	if isRootedPath(p) || strings.HasPrefix(p, "~") {
+		return fmt.Sprintf("argument %q is outside the project", arg)
+	}
+	rel, err := filepath.Rel(root, filepath.Join(dir, p))
+	if err != nil {
+		return fmt.Sprintf("argument %q is outside the project", arg)
+	}
+	if _, err := resolveSafePath(root, rel); err != nil {
+		return fmt.Sprintf("argument %q is outside the project", arg)
+	}
+	return ""
+}
+
+// checkWriteTarget catches a write to a file edit_file would refuse: protected
+// files, and test files, which are what verify trusts.
+func checkWriteTarget(arg string) string {
+	p := pathPart(arg)
+	if p == "" {
+		return ""
+	}
+	if isProtected(p) {
+		return fmt.Sprintf("%s, a protected file", filepath.Base(p))
+	}
+	if IsTestFile(p) {
+		return fmt.Sprintf("%s, a test file", filepath.Base(p))
+	}
+	return ""
+}
+
+// IsTestFile reports whether path names a test file by the common conventions.
+// Rust unit tests live inside source files and cannot be recognized by name.
+func IsTestFile(path string) bool {
+	base := filepath.Base(path)
+	switch {
+	case strings.HasSuffix(base, "_test.go"),
+		strings.HasSuffix(base, "_test.rs"),
+		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"),
+		strings.HasSuffix(base, "_test.py"):
+		return true
+	}
+	for _, ext := range []string{".js", ".ts", ".jsx", ".tsx"} {
+		if strings.HasSuffix(base, ".test"+ext) {
+			return true
+		}
+	}
+	return strings.HasSuffix(base, ".spec.js") || strings.HasSuffix(base, ".spec.ts")
+}
+
+// checkGo: go mod only for tidy, and go env only to read (-w/-u write the
+// user's go config outside the project).
+func checkGo(args []string) string {
+	switch args[0] {
+	case "mod":
+		if len(args) < 2 || args[1] != "tidy" {
+			return "go mod is only allowed as go mod tidy"
+		}
+	case "env":
+		for _, a := range args[1:] {
+			if a == "-w" || a == "-u" {
+				return "go env " + a + " changes settings outside the project"
+			}
+		}
+	}
+	return ""
+}
+
+// checkGit catches git grep -O, which runs a pager command, in every spelling:
+// -O alone, -Ovim attached, or bundled after other short flags (-nO).
+func checkGit(args []string) string {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "--") && strings.HasPrefix(a, "-") && strings.Contains(a, "O") {
+			return "git -O runs another program"
+		}
+	}
+	return ""
+}
+
+// interpreterFlags returns the flags before the script name, the only place an
+// interpreter takes its own options; anything after belongs to the script.
+func interpreterFlags(args []string) []string {
+	for i, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return args[:i]
+		}
+	}
+	return args
+}
+
+// checkPython allows a script file, python -m pytest and python -m unittest.
+// -c runs inline code, which is a shell in disguise.
+func checkPython(args []string) string {
+	flags := interpreterFlags(args)
+	for i, f := range flags {
+		if f == "-m" {
+			if i+1 < len(args) && (args[i+1] == "pytest" || args[i+1] == "unittest") {
+				return ""
+			}
+			return "python -m is only allowed for pytest and unittest"
+		}
+		if !strings.HasPrefix(f, "--") && strings.Contains(f, "c") {
+			return "python -c runs inline code"
+		}
+	}
+	return ""
+}
+
+// checkNode allows a script file. -e/-p and --eval/--print run inline code.
+func checkNode(args []string) string {
+	for _, f := range interpreterFlags(args) {
+		if flagIs(f, "--eval") || flagIs(f, "--print") ||
+			(!strings.HasPrefix(f, "--") && strings.ContainsAny(f, "ep")) {
+			return "node -e and -p run inline code"
+		}
+	}
+	return ""
+}
