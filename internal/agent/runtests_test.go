@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -259,7 +260,7 @@ func TestTurn_RunTests(t *testing.T) {
 	a.SetTestCommand(countingTests(t), true)
 	history := []ollama.Message{{Role: "system", Content: "sys"}}
 
-	reply, err := a.Turn(&history, "fix the tests")
+	reply, err := a.Turn(context.Background(), &history, "fix the tests")
 
 	if err != nil {
 		t.Fatalf("Turn: %v", err)
@@ -290,7 +291,7 @@ func TestTurn_RepeatedRunTestsStopsTheLoop(t *testing.T) {
 	a.SetTestCommand(countingTests(t), true)
 	history := []ollama.Message{{Role: "system", Content: "sys"}}
 
-	_, err := a.Turn(&history, "fix the tests")
+	_, err := a.Turn(context.Background(), &history, "fix the tests")
 
 	if !errors.Is(err, ErrTooManyFailures) {
 		t.Fatalf("want ErrTooManyFailures, got %v", err)
@@ -363,7 +364,7 @@ func TestTurn_NewTurnAllowsRerun(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		history := []ollama.Message{{Role: "system", Content: "sys"}}
-		if _, err := a.Turn(&history, "run the tests"); err != nil {
+		if _, err := a.Turn(context.Background(), &history, "run the tests"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -386,7 +387,7 @@ func TestTurn_VerifyCountsAsTestRun(t *testing.T) {
 	a.SetTestCommand(cmd, true)
 	history := []ollama.Message{{Role: "system", Content: "sys"}}
 
-	if _, err := a.Turn(&history, "fix it"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix it"); err != nil {
 		t.Fatal(err)
 	}
 	if script.calls != 1 {
@@ -416,7 +417,7 @@ func TestTurn_NoTestCommandHidesRunTests(t *testing.T) {
 	a := &Agent{Model: "test", Host: host, Root: t.TempDir(), Quiet: true}
 	history := []ollama.Message{{Role: "system", Content: "sys"}}
 
-	if _, err := a.Turn(&history, "hello"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "hello"); err != nil {
 		t.Fatal(err)
 	}
 	if len(*reqs) != 1 {

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -55,6 +57,10 @@ func (c *CLI) handleCommand(command string, history *[]ollama.Message) {
 		fmt.Println("conversation history cleared")
 	case "/compact":
 		compacted, err := c.handleCompact(history)
+		if errors.Is(err, context.Canceled) {
+			fmt.Println("compact interrupted, history unchanged")
+			return
+		}
 		if err != nil {
 			fmt.Println("error compacting:", err)
 			return
@@ -219,7 +225,11 @@ func (c *CLI) handleSave(history *[]ollama.Message) error {
 
 func (c *CLI) handleCompact(history *[]ollama.Message) (*[]ollama.Message, error) {
 	fmt.Println("compacting please wait")
-	compactedString, err := c.Agent.CompactHistory(history)
+	var compactedString string
+	var err error
+	interruptible(func(ctx context.Context) {
+		compactedString, err = c.Agent.CompactHistory(ctx, history)
+	})
 	if err != nil {
 		return nil, err
 	}

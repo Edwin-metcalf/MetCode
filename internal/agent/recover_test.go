@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,7 +124,7 @@ func TestTurn_RecoversPastedFile(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 

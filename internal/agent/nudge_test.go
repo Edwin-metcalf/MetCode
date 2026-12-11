@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,7 @@ func TestTurn_NudgesOnceWhenNoEdit(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	reply, err := a.Turn(&history, "fix add.go")
+	reply, err := a.Turn(context.Background(), &history, "fix add.go")
 	if err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
@@ -115,7 +116,7 @@ func TestTurn_NudgeConvertsProseToEdit(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	reply, err := a.Turn(&history, "fix add.go")
+	reply, err := a.Turn(context.Background(), &history, "fix add.go")
 	if err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
@@ -155,7 +156,7 @@ func TestTurn_NudgeAfterFailedEdit(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "make x.txt"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "make x.txt"); err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
 
@@ -192,7 +193,7 @@ func TestTurn_NoNudgeAfterSuccessfulEdit(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "make x.txt"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "make x.txt"); err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
 
@@ -217,7 +218,7 @@ func TestTurn_DeclinedEditIsNotNudged(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "make x.txt"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "make x.txt"); err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
 
@@ -234,7 +235,7 @@ func TestTurn_NoNudgeWhenNotExpected(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	reply, err := a.Turn(&history, "hello")
+	reply, err := a.Turn(context.Background(), &history, "hello")
 	if err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
@@ -264,7 +265,7 @@ func TestTurn_NudgeQuotesEditError(t *testing.T) {
 	a := &Agent{Model: "test", Host: host, Root: t.TempDir(), ExpectEdit: true}
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
 
@@ -294,7 +295,7 @@ func TestTurn_NudgeWithoutErrorIsShort(t *testing.T) {
 	a := &Agent{Model: "test", Host: host, Root: t.TempDir(), ExpectEdit: true}
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
 

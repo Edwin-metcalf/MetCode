@@ -3,6 +3,7 @@ package ollama
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,7 +101,9 @@ type version struct {
 	Version string `json:"version"`
 }
 
-func Chat(req ChatRequest, host string) (ChatResponse, error) {
+// Chat sends one chat request. Cancelling ctx aborts the request; the error then
+// wraps context.Canceled, so callers can tell an interrupt from a dead server.
+func Chat(ctx context.Context, req ChatRequest, host string) (ChatResponse, error) {
 	// this is probably not needed but whatever
 	b, err := json.Marshal(req)
 	if err != nil {
@@ -110,8 +113,19 @@ func Chat(req ChatRequest, host string) (ChatResponse, error) {
 	body := bytes.NewBuffer(b)
 	url := host + "/api/chat"
 
-	resp, err := Client.Post(url, "application/json", body)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
+		return ChatResponse{}, fmt.Errorf("building request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := Client.Do(httpReq)
+	if err != nil {
+		// checked first: a cancelled request would otherwise fall through to
+		// ErrUnreachable and a Ctrl-C would read as a dead server
+		if errors.Is(err, context.Canceled) {
+			return ChatResponse{}, fmt.Errorf("%w: %s", context.Canceled, url)
+		}
 		// a failed dial means the server was never reached, even when the dial
 		// itself timed out, so it is unreachable rather than a slow answer
 		var opErr *net.OpError

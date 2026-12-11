@@ -28,7 +28,7 @@ func TestChat_SendsRequestAndDecodesToolCalls(t *testing.T) {
 		Model:    "llama3.1",
 		Messages: []Message{{Role: "user", Content: "hi"}},
 	}
-	resp, err := Chat(req, srv.URL)
+	resp, err := Chat(context.Background(), req, srv.URL)
 	if err != nil {
 		t.Fatalf("Chat returned error: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestChat_ClassifiesTransportFailures(t *testing.T) {
 		url := srv.URL
 		srv.Close() // nothing is listening on that address now
 
-		_, err := Chat(ChatRequest{}, url)
+		_, err := Chat(context.Background(), ChatRequest{}, url)
 		if !errors.Is(err, ErrUnreachable) {
 			t.Errorf("err = %v, want ErrUnreachable", err)
 		}
@@ -118,7 +118,7 @@ func TestChat_ClassifiesTransportFailures(t *testing.T) {
 		}}
 		t.Cleanup(func() { Client = old })
 
-		_, err := Chat(ChatRequest{}, "http://10.255.255.1:11434")
+		_, err := Chat(context.Background(), ChatRequest{}, "http://10.255.255.1:11434")
 		if !errors.Is(err, ErrUnreachable) {
 			t.Errorf("err = %v, want ErrUnreachable", err)
 		}
@@ -138,11 +138,38 @@ func TestChat_ClassifiesTransportFailures(t *testing.T) {
 		Client = &http.Client{Timeout: 20 * time.Millisecond}
 		t.Cleanup(func() { Client = old })
 
-		_, err := Chat(ChatRequest{}, srv.URL)
+		_, err := Chat(context.Background(), ChatRequest{}, srv.URL)
 		if !errors.Is(err, ErrTimeout) {
 			t.Errorf("err = %v, want ErrTimeout", err)
 		}
 	})
+}
+
+// A cancelled request is an interrupt, not a dead server: it must wrap
+// context.Canceled and must not be classified as ErrUnreachable or ErrTimeout,
+// or the UI would report a Ctrl-C as "ollama is unreachable".
+func TestChat_CancelIsNotUnreachable(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+
+	start := time.Now()
+	_, err := Chat(ctx, ChatRequest{}, srv.URL)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if errors.Is(err, ErrUnreachable) || errors.Is(err, ErrTimeout) {
+		t.Errorf("err = %v, must not be ErrUnreachable or ErrTimeout", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("Chat took %s after cancel, want it to return promptly", d)
+	}
 }
 
 // The configured client is the one that runs, so a test or caller can bound

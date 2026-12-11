@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -146,7 +147,7 @@ func firstCallOnly(m ollama.Message) ollama.Message {
 }
 
 // noToolsFlag should be true if you do not want to include tools on the call
-func (a *Agent) chat(history []ollama.Message, noToolsFlag bool) (ollama.ChatResponse, error) {
+func (a *Agent) chat(ctx context.Context, history []ollama.Message, noToolsFlag bool) (ollama.ChatResponse, error) {
 	if a.Wait != nil {
 		stop := a.Wait()
 		defer stop()
@@ -157,10 +158,17 @@ func (a *Agent) chat(history []ollama.Message, noToolsFlag bool) (ollama.ChatRes
 		req = BuildChatRequestNoTools(history, a.Model)
 	}
 	req.Options.Seed = a.Seed
-	return ollama.Chat(req, a.Host)
+	return ollama.Chat(ctx, req, a.Host)
 }
 
-func (a *Agent) Turn(history *[]ollama.Message, userInput string) (string, error) {
+// interruptedNote is left in history when a turn is cancelled after it already
+// did something, so the next turn knows the last request was cut off and any
+// edit it made before the cut is still on disk.
+const interruptedNote = "The user interrupted the previous request."
+
+// Turn runs one user message through the model and tool loop. Cancelling ctx
+// stops it at the next model call or tool round and returns context.Canceled.
+func (a *Agent) Turn(ctx context.Context, history *[]ollama.Message, userInput string) (string, error) {
 	start := time.Now()
 	var stats TurnStats
 
@@ -170,8 +178,14 @@ func (a *Agent) Turn(history *[]ollama.Message, userInput string) (string, error
 			a.Stats(stats)
 		}
 	}()
-	return a.runTurn(history, userInput, &stats)
-
+	before := len(*history)
+	reply, err := a.runTurn(ctx, history, userInput, &stats)
+	// a cancel on the first call already removed the user message, so history
+	// is back to where it was and there is nothing to annotate
+	if errors.Is(err, context.Canceled) && len(*history) > before {
+		*history = append(*history, ollama.Message{Role: "system", Content: interruptedNote})
+	}
+	return reply, err
 }
 
 // recordResponse runs a model message through the cleanup every response needs
@@ -193,13 +207,13 @@ func (a *Agent) recordResponse(history *[]ollama.Message, resp ollama.ChatRespon
 	return resp
 }
 
-func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *TurnStats) (string, error) {
+func (a *Agent) runTurn(ctx context.Context, history *[]ollama.Message, userInput string, stats *TurnStats) (string, error) {
 	//turns user input to history and runs the model tool loop until we have an anser without a tool call
 
 	*history = append(*history, ollama.Message{Role: "user", Content: userInput})
 	a.resetTestRuns()
 
-	resp, err := a.chat(*history, false)
+	resp, err := a.chat(ctx, *history, false)
 	if err != nil {
 		//dont add empty
 		*history = (*history)[:len(*history)-1]
@@ -227,6 +241,11 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 
 	for {
 		for len(resp.Message.ToolCalls) > 0 {
+			// a Ctrl-C that landed just as the reply arrived must not run the
+			// tool (an edit_file would still ask the user to confirm)
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			stats.Rounds += 1
 			if rounds >= maxToolRounds {
 				return "", ErrMaxRounds
@@ -272,7 +291,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 				return "", ErrTooManyFailures
 			}
 
-			resp, err = a.chat(*history, false)
+			resp, err = a.chat(ctx, *history, false)
 			if err != nil {
 				return "", err
 			}
@@ -283,6 +302,9 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 
 		// Verify only after a real edit, and only when a new edit needs checking.
 		if a.Verify != nil && pendingVerify && verifyAttempts < maxVerifyAttempts {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			verifyAttempts++
 			pendingVerify = false
 
@@ -314,7 +336,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 				return "", ErrMaxRounds
 			}
 			rounds++
-			resp, err = a.chat(*history, false)
+			resp, err = a.chat(ctx, *history, false)
 			if err != nil {
 				return "", err
 			}
@@ -331,7 +353,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 			stats.VerifyFollowUps++
 			*history = append(*history, ollama.Message{Role: "system", Content: verifyFollowUp(failOutput)})
 
-			resp, err = a.chat(*history, false)
+			resp, err = a.chat(ctx, *history, false)
 			if err != nil {
 				return "", err
 			}
@@ -349,7 +371,7 @@ func (a *Agent) runTurn(history *[]ollama.Message, userInput string, stats *Turn
 		stats.Nudges += 1
 		*history = append(*history, ollama.Message{Role: "system", Content: editNudgeFor(lastEditErr)})
 
-		resp, err = a.chat(*history, false)
+		resp, err = a.chat(ctx, *history, false)
 		if err != nil {
 			return "", err
 		}

@@ -4,6 +4,8 @@ package ui
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -123,7 +125,15 @@ func (c *CLI) Run() {
 			continue
 		}
 
-		reply, err := c.Agent.Turn(&history, input)
+		var reply string
+		var err error
+		interruptible(func(ctx context.Context) {
+			reply, err = c.Agent.Turn(ctx, &history, input)
+		})
+		if errors.Is(err, context.Canceled) {
+			fmt.Println("interrupted")
+			continue
+		}
 		if err != nil {
 			fmt.Println("error: ", err)
 			continue

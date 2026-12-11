@@ -2,6 +2,7 @@ package bench
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -223,7 +224,7 @@ func Run(task Task, cfg Config) (Result, error) {
 	history := []ollama.Message{{Role: "system", Content: sys}}
 
 	ended := "ok"
-	reply, turnErr := a.Turn(&history, task.Prompt)
+	reply, turnErr := a.Turn(context.Background(), &history, task.Prompt)
 	if turnErr != nil {
 		//an unreachable server or a timeout is a harness problem, not the model
 		switch {
