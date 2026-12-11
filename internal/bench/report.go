@@ -14,7 +14,18 @@ import (
 type Group struct {
 	Model string
 	Task  string
-	Rows  []Result
+	// RalphMax is 0 for single-turn rows; Ralph rows group apart by their cap,
+	// so a loop is never averaged together with a single turn.
+	RalphMax int
+	Rows     []Result
+}
+
+// label names the group in warnings: model / task, plus the ralph cap if any.
+func (g Group) label() string {
+	if g.RalphMax > 0 {
+		return fmt.Sprintf("%s / %s / ralph %d", g.Model, g.Task, g.RalphMax)
+	}
+	return g.Model + " / " + g.Task
 }
 
 type Stats struct {
@@ -26,6 +37,10 @@ type Stats struct {
 	EditFails                                       map[string]int
 	WallMedianMS, WallMinMS, WallMaxMS              int64
 	NoTools                                         bool
+
+	// Ralph groups only: median iterations used, and how each run stopped.
+	IterMedian int64
+	Stops      map[string]int
 }
 
 // loadResults reads JSONL rows. An unreadable row is an error naming its position
@@ -50,19 +65,22 @@ func LoadResults(r io.Reader) ([]Result, error) {
 	return results, nil
 }
 
-// GroupResults groups by (model, task), sorted by model then task
-// Rows keep their input order inside a group.
+// GroupResults groups by (model, task, ralph_max), sorted by model, task, then
+// single-turn before Ralph. Rows keep their input order inside a group.
 func GroupResults(rows []Result) []Group {
-	type key struct{ model, task string }
+	type key struct {
+		model, task string
+		ralph       int
+	}
 	index := map[key]int{}
 	var groups []Group
 	for _, row := range rows {
-		k := key{row.Model, row.Task}
+		k := key{row.Model, row.Task, row.RalphMax}
 		i, ok := index[k]
 		if !ok {
 			i = len(groups)
 			index[k] = i
-			groups = append(groups, Group{Model: row.Model, Task: row.Task})
+			groups = append(groups, Group{Model: row.Model, Task: row.Task, RalphMax: row.RalphMax})
 		}
 		groups[i].Rows = append(groups[i].Rows, row)
 	}
@@ -70,7 +88,10 @@ func GroupResults(rows []Result) []Group {
 		if c := strings.Compare(a.Model, b.Model); c != 0 {
 			return c
 		}
-		return strings.Compare(a.Task, b.Task)
+		if c := strings.Compare(a.Task, b.Task); c != 0 {
+			return c
+		}
+		return a.RalphMax - b.RalphMax
 	})
 	return groups
 }
@@ -126,6 +147,7 @@ func (g Group) Stats() Stats {
 		Ended:            map[string]int{},
 		ToolErrorsByTool: map[string]int{},
 		EditFails:        map[string]int{},
+		Stops:            map[string]int{},
 	}
 	if s.N == 0 {
 		return s
@@ -134,7 +156,12 @@ func (g Group) Stats() Stats {
 
 	var calls, unnecessary, promptTok int
 	walls := make([]int64, 0, s.N)
+	iters := make([]int64, 0, s.N)
 	for _, r := range g.Rows {
+		if r.RalphMax > 0 {
+			iters = append(iters, int64(r.IterationsUsed))
+			s.Stops[r.StopReason]++
+		}
 		if r.Passed {
 			s.Passed++
 		}
@@ -171,6 +198,7 @@ func (g Group) Stats() Stats {
 	slices.Sort(sorted)
 	s.WallMinMS, s.WallMaxMS = sorted[0], sorted[len(sorted)-1]
 	s.WallMedianMS = median(walls)
+	s.IterMedian = median(iters)
 	return s
 }
 
@@ -190,7 +218,7 @@ func (g Group) Warnings() []string {
 		}
 		if len(vals) > 1 {
 			slices.Sort(vals)
-			out = append(out, fmt.Sprintf("%s / %s: mixed %s (%s)", g.Model, g.Task, field, strings.Join(vals, ", ")))
+			out = append(out, fmt.Sprintf("%s: mixed %s (%s)", g.label(), field, strings.Join(vals, ", ")))
 		}
 	}
 	mixed("git_commit", func(r Result) string { return r.GitCommit })
@@ -206,7 +234,7 @@ func (g Group) Warnings() []string {
 		}
 	}
 	if bad > 0 {
-		out = append(out, fmt.Sprintf("%s / %s: %d row(s) from a dirty, unchecked or unknown commit: not reproducible", g.Model, g.Task, bad))
+		out = append(out, fmt.Sprintf("%s: %d row(s) from a dirty, unchecked or unknown commit: not reproducible", g.label(), bad))
 	}
 	return out
 }
@@ -253,8 +281,8 @@ func formatEditFails(fails map[string]int) string {
 
 func FormatMarkdown(groups []Group) string {
 	var b strings.Builder
-	b.WriteString("| Model | Task | N | Pass | Pass 95% CI | ok/max/fail/err | timeout/unreach | No-edit claims | Tampered | Calls/run | Tool errors | Edit fails mal/anc/noop/oth | Unnecessary/run | Wall s (median, range) | Prompt tok/run |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Model | Task | Ralph | N | Pass | Pass 95% CI | Iter median (pass/cap/stall/err) | ok/max/fail/err | timeout/unreach | No-edit claims | Tampered | Calls/run | Tool errors | Edit fails mal/anc/noop/oth | Unnecessary/run | Wall s (median, range) | Prompt tok/run |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, g := range groups {
 		s := g.Stats()
 		pass := fmt.Sprintf("%d/%d", s.Passed, s.N)
@@ -266,8 +294,14 @@ func FormatMarkdown(groups []Group) string {
 			pass, passCI, noEdit = "n/a", "n/a", "n/a"
 			unnecessary = fmt.Sprintf("%.1f", s.MeanUnnecessary)
 		}
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %d/%d/%d/%d | %d/%d | %s | %d | %.1f | %s | %s | %s | %s (%s-%s) | %.0f |\n",
-			g.Model, g.Task, s.N, pass, passCI,
+		ralph, iter := "-", "-"
+		if g.RalphMax > 0 {
+			ralph = strconv.Itoa(g.RalphMax)
+			// stopped (Ctrl-C) cannot happen in the bench, so it is not a column
+			iter = fmt.Sprintf("%d (%d/%d/%d/%d)", s.IterMedian, s.Stops["pass"], s.Stops["cap"], s.Stops["stall"], s.Stops["error"])
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s | %d | %s | %s | %s | %d/%d/%d/%d | %d/%d | %s | %d | %.1f | %s | %s | %s | %s (%s-%s) | %.0f |\n",
+			g.Model, g.Task, ralph, s.N, pass, passCI, iter,
 			s.Ended["ok"], s.Ended["max_rounds"], s.Ended["too_many_failures"], s.Ended["model_error"],
 			s.Ended["timeout"], s.Ended["server_unreachable"],
 			noEdit, s.Tampered, s.MeanCalls, formatToolErrors(s.ToolErrorsByTool), formatEditFails(s.EditFails),

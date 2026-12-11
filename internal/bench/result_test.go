@@ -251,6 +251,7 @@ func TestResultJSONKeys(t *testing.T) {
 		"tool_calls", "tool_errors", "unnecessary_calls", "approved_commands", "declined_commands", "grade_output",
 		"rounds", "nudges", "verify_follow_ups", "recovered", "verify_attempts", "verify_passed", "verify_ms",
 		"prompt_tokens", "output_tokens", "wall_ms", "load_ms", "prefill_ms", "gen_ms",
+		"ralph_max", "iterations_used", // stop_reason is omitempty: absent on single-turn rows
 	}
 	for _, k := range want {
 		if _, ok := got[k]; !ok {
@@ -272,6 +273,7 @@ func TestResultJSONRoundTrip(t *testing.T) {
 		Rounds: 6, Nudges: 13, PromptTokens: 7, OutputTokens: 8, WallMS: 9,
 		VerifyAttempts: 2, VerifyPassed: true, VerifyMS: 14,
 		LoadMS: 10, PrefillMS: 11, GenMS: 12,
+		RalphMax: 5, IterationsUsed: 3, StopReason: "pass",
 	}
 	b, err := json.Marshal(in)
 	if err != nil {

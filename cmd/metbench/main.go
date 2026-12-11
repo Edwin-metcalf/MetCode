@@ -95,6 +95,8 @@ func runRun(args []string) int {
 	out := fs.String("out", "", "results file (default: bench/results/<time>-<commit>.jsonl)")
 	host := fs.String("host", "", "ollama URL, e.g. http://<tailscale-name>:11434 (default: OLLAMA_HOST, then localhost)")
 	seed := fs.Int("seed", 0, "base seed; run i uses seed+i so a run can be repeated (default 0: random)")
+	ralph := fs.Int("ralph", 0, "run the Ralph loop with up to N iterations instead of one turn (default 0: single turn)")
+	ralphPrompt := fs.String("ralph-prompt", "", "file to use as the Ralph worker prompt instead of the built-in one (needs -ralph)")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -121,6 +123,23 @@ func runRun(args []string) int {
 		fmt.Fprintln(os.Stderr, "-n must be at least 1")
 		return 2
 	}
+	if *ralph < 0 {
+		fmt.Fprintln(os.Stderr, "-ralph must be 0 (single turn) or more")
+		return 2
+	}
+	var workerPrompt string
+	if *ralphPrompt != "" {
+		if *ralph == 0 {
+			fmt.Fprintln(os.Stderr, "-ralph-prompt needs -ralph N")
+			return 2
+		}
+		data, err := os.ReadFile(*ralphPrompt)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "reading -ralph-prompt: %v\n", err)
+			return 1
+		}
+		workerPrompt = string(data)
+	}
 
 	tasks, err := bench.LoadTasks(*taskDir)
 	if err != nil {
@@ -135,6 +154,18 @@ func runRun(args []string) int {
 			return 2
 		}
 		tasks = picked
+	}
+
+	if *ralph > 0 {
+		var skipped []string
+		tasks, skipped = bench.SkipNoTools(tasks)
+		for _, name := range skipped {
+			fmt.Fprintf(os.Stderr, "skipping %s: no tests, ralph does not apply\n", name)
+		}
+		if len(tasks) == 0 {
+			fmt.Fprintln(os.Stderr, "no tasks left to run with -ralph")
+			return 2
+		}
 	}
 
 	if problems := bench.ValidateAll(tasks); len(problems) > 0 {
@@ -170,10 +201,15 @@ func runRun(args []string) int {
 	defer f.Close()
 	fmt.Fprintf(os.Stderr, "writing results to %s\n", path)
 
-	mc := bench.MatrixConfig{Models: modelList, N: *n, Host: *host, GitCommit: commit, OllamaVersion: version, Seed: *seed}
+	mc := bench.MatrixConfig{Models: modelList, N: *n, Host: *host, GitCommit: commit, OllamaVersion: version, Seed: *seed,
+		RalphMax: *ralph, RalphPrompt: workerPrompt}
 	progress := func(done, total int, r bench.Result) {
-		fmt.Fprintf(os.Stderr, "[%d/%d] %s %s #%d ended=%s passed=%v\n",
-			done, total, r.Model, r.Task, r.RunIndex, r.Ended, r.Passed)
+		loop := ""
+		if r.RalphMax > 0 {
+			loop = fmt.Sprintf(" iter=%d stop=%s", r.IterationsUsed, r.StopReason)
+		}
+		fmt.Fprintf(os.Stderr, "[%d/%d] %s %s #%d ended=%s passed=%v%s\n",
+			done, total, r.Model, r.Task, r.RunIndex, r.Ended, r.Passed, loop)
 	}
 
 	if err := bench.RunMatrix(tasks, mc, f, progress); err != nil {

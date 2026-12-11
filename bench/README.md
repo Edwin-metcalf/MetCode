@@ -50,6 +50,9 @@ A few flags worth knowing:
 | `-host` | `OLLAMA_HOST`, then `localhost:11434` | where the server is |
 | `-out` | `bench/results/<timestamp>-<short commit>.jsonl` | results file. Never overwrites: it opens with `O_EXCL` |
 | `-tasks` | `bench/tasks` | where to load tasks from |
+| `-seed` | 0 (random) | base seed; run i uses seed+i so a run can be repeated |
+| `-ralph` | 0 (single turn) | run the Ralph loop with up to N iterations instead of one turn. See [Ralph runs](#ralph-runs) |
+| `-ralph-prompt` | built-in worker prompt | file to use as the Ralph worker prompt, for trying a prompt variant. Needs `-ralph` |
 
 `run` writes one JSON line per run to the file and progress to stderr, so `2>/dev/null` leaves you with just the data. It also re-validates every fixture before the first model call and refuses to start if one already passes. That costs a `go test` per task up front, which is worth knowing before a long matrix.
 
@@ -65,18 +68,22 @@ A few flags worth knowing:
 
 Why a separate binary: `metbench` auto-approves edits, and that must never exist in the shipped `metcode`. Keeping it in `cmd/metbench` means the approval bypass cannot be reached by accident from the chat client.
 
+With `-ralph N` step 2 is the Ralph loop instead of one turn; see [Ralph runs](#ralph-runs).
+
 A `no_tools` task skips step 4 entirely, since there is no test to run. `Pass` is `n/a` and every tool call the model makes is counted as unnecessary. That is how the greeting task measures "does it stay quiet when nothing needs doing".
 
 ## Reading the table
 
-One row per (model, task), sorted by model then task.
+One row per (model, task, ralph cap), sorted by model, then task, then single-turn before Ralph.
 
 | column | what it is |
 |---|---|
 | Model, Task | the group. Every other column summarizes the rows in that group |
+| Ralph | the `-ralph` cap the rows ran with, `-` for single-turn rows. Part of the group, so a loop is never averaged with a single turn |
 | N | runs in the group (models × tasks × `-n`) |
 | Pass | graded passes out of N. `n/a` for a `no_tools` task. Timeout and unreachable rows are still counted in N, so a dead host reads `0/5` pass and `5/5` unreachable. Read those two columns together |
 | Pass 95% CI | the 95% Wilson score interval for the pass rate, in whole percents. Wilson is used because the plain p ± 1.96·sqrt(p(1-p)/n) has zero width at 0/N and N/N. At N=10, 0/10 is `0-28%` and 5/10 is `24-76%`, so two cells whose intervals overlap widely are not evidence of a difference. `n/a` for a `no_tools` task |
+| Iter median (pass/cap/stall/err) | Ralph rows only: the median iterations used, then how many runs stopped because the tests passed, hit the cap, made no edit for 3 iterations in a row, or ended on an error. `-` for single-turn rows |
 | ok/max/fail/err | how runs ended. `ok` finished normally, `max_rounds` hit the 12 round cap, `too_many_failures` had 4 failing tool rounds in a row, `model_error` means Ollama answered with an error (a 500, a bad model name, a malformed body) |
 | timeout/unreach | `timeout` means the server accepted the request and did not finish within 2 minutes. `server_unreachable` means nothing answered at all: refused, no route, DNS. Both are harness problems, not model behavior, so drop those rows instead of counting them against the model |
 | No-edit claims | rows that ended `ok` and left the workspace byte for byte unchanged. The model said it was done and did nothing. This is the most useful column for "it talks but does not act". `n/a` for `no_tools` |
@@ -92,6 +99,27 @@ Two habits that keep the table honest:
 
 - **k/N is not a rate at small N.** 5/5 and 4/5 differ by one run. Treat N=5 as a smoke test, and N>=20 as a weak signal. Do not compare two tables from different commits, prompts, or `num_ctx` and call it a regression.
 - **Believe the warnings.** If `report` prints "mixed prompt_hash" or "not reproducible" on stderr, the group is averaging rows that were not the same experiment. Rerun instead of reading the table.
+
+## Ralph runs
+
+`-ralph N` runs every task through `agent.Ralph` instead of one `agent.Turn`: up to N iterations, each a full turn in a fresh context with the worker prompt and a status note the harness writes (iteration, files changed so far, what the last iteration did, trimmed test output). The harness runs the task's `test_cmd` before the first iteration and after every one, and stops on a pass, the cap, or 3 iterations in a row without an applied edit. The same `/ralph` loop as in `metcode`, minus the approval modes: the tool approvals stay exactly as in a single-turn run, so the loop is the only thing that changes.
+
+```bash
+go run ./cmd/metbench run -models qwen2.5-coder:7b,llama3.1 -n 20 -ralph 5 -out bench/results/ralph5/runs.jsonl
+go run ./cmd/metbench report bench/results/published/baselinePlus/runs.jsonl bench/results/ralph5/runs.jsonl
+```
+
+What changes in a Ralph row:
+
+- `ralph_max`, `iterations_used`, `stop_reason` (`pass`, `cap`, `stall`, `error`). Rows without `ralph_max`, including every file written before Ralph existed, are single-turn.
+- Tokens, calls, rounds, nudges and verify counts are **summed over the iterations**: Ralph trades compute for pass rate, and the table has to show the price. `wall_ms` is the whole loop, including the harness's own test runs between iterations.
+- `prompt_hash` is the worker prompt's hash (or the `-ralph-prompt` file's), so two prompt variants never share a group.
+- `transcript` holds every iteration, each behind an `=== iteration k ===` message; `final_reply` is the last iteration's answer.
+- `no_tools` tasks (greeting) are skipped with a note on stderr: Ralph stops when the tests pass, so a task without tests does not apply.
+
+Seeds: run i keeps the usual `seed+i`, and iteration k of it uses `seed+i+k-1`. Iteration 1 is therefore seeded exactly like single-turn run i, which keeps the first attempt comparable; later iterations overlap with the next run's seeds, but their input (note, files on disk) differs.
+
+An open question to measure, not assume: the worker prompt says "Make the fix", which lets one iteration edit several places. "Make one focused fix per attempt" may suit 7-8B models better at the cost of more iterations on multi-bug tasks like `four-bugs`. Write the variant to a file and run it with `-ralph-prompt`.
 
 ## Adding a task
 

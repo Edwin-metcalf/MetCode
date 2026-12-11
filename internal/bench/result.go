@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Edwin-metcalf/MetCode/internal/agent"
 	"github.com/Edwin-metcalf/MetCode/internal/ollama"
@@ -26,6 +28,11 @@ type Config struct {
 	GitCommit     string
 	OllamaVersion string
 	Seed          int
+
+	// RalphMax > 0 runs agent.Ralph with that many iterations instead of one
+	// Turn. RalphPrompt is the worker prompt; empty means prompt.RalphDefault.
+	RalphMax    int
+	RalphPrompt string
 }
 
 // big ol return
@@ -77,6 +84,27 @@ type Result struct {
 	LoadMS         int64 `json:"load_ms"`    //part of WallMS spent loading the model, from ollama
 	PrefillMS      int64 `json:"prefill_ms"` //part of WallMS spent on prompt eval, from ollama
 	GenMS          int64 `json:"gen_ms"`     //part of WallMS spent generating, from ollama
+
+	// Ralph runs only. A single-turn row has ralph_max 0, and so does every
+	// row written before Ralph existed. For a Ralph row the stats above are
+	// summed over iterations, WallMS is the whole loop including the harness's
+	// own test runs, and PromptHash is the worker prompt's.
+	RalphMax       int    `json:"ralph_max"`
+	IterationsUsed int    `json:"iterations_used"`
+	StopReason     string `json:"stop_reason,omitempty"` // pass, cap, stall, stopped or error
+}
+
+// SkipNoTools splits tasks for a Ralph run: Ralph stops when the tests pass,
+// so a task without tests (greeting) does not apply and is left out.
+func SkipNoTools(tasks []Task) (kept []Task, skipped []string) {
+	for _, t := range tasks {
+		if t.NoTools {
+			skipped = append(skipped, t.Name)
+			continue
+		}
+		kept = append(kept, t)
+	}
+	return kept, skipped
 }
 
 // summarizes history to find the tool calls and tool_calls that errored
@@ -220,11 +248,47 @@ func Run(task Task, cfg Config) (Result, error) {
 		a.SetTestCommand(task.TestCmd, true)
 	}
 
+	if cfg.RalphMax > 0 && task.NoTools {
+		return Result{}, fmt.Errorf("%s has no tests, so ralph does not apply", task.Name)
+	}
+
 	sys := prompt.Default()
-	history := []ollama.Message{{Role: "system", Content: sys}}
+	var reply string
+	var turnErr error
+	// transcript is the history without system prompts, as stored in the row
+	var transcript []ollama.Message
+	var ralph agent.RalphResult
+
+	if cfg.RalphMax > 0 {
+		sys = cfg.RalphPrompt
+		if sys == "" {
+			sys = prompt.RalphDefault()
+		}
+		// the bench approval hooks above stay as they are: the loop is the
+		// only thing that differs from a single-turn run
+		start := time.Now()
+		ralph, turnErr = a.Ralph(context.Background(), agent.RalphConfig{
+			Goal: task.Prompt, SystemPrompt: sys, MaxIterations: cfg.RalphMax, RunTests: verifyRunner(task).Run,
+		})
+		stats = ralph.Stats
+		// the honest cost: every turn plus the harness's test runs between them
+		stats.WallTime = time.Since(start)
+		for k, h := range ralph.Histories {
+			transcript = append(transcript, ollama.Message{Role: "system", Content: fmt.Sprintf("=== iteration %d ===", k+1)})
+			transcript = append(transcript, h[1:]...)
+		}
+		if n := len(ralph.Histories); n > 0 {
+			if last := ralph.Histories[n-1]; last[len(last)-1].Role == "assistant" {
+				reply = last[len(last)-1].Content
+			}
+		}
+	} else {
+		history := []ollama.Message{{Role: "system", Content: sys}}
+		reply, turnErr = a.Turn(context.Background(), &history, task.Prompt)
+		transcript = history[1:]
+	}
 
 	ended := "ok"
-	reply, turnErr := a.Turn(context.Background(), &history, task.Prompt)
 	if turnErr != nil {
 		//an unreachable server or a timeout is a harness problem, not the model
 		switch {
@@ -241,7 +305,7 @@ func Run(task Task, cfg Config) (Result, error) {
 		}
 	}
 
-	calls, errs := summarize(history)
+	calls, errs := summarize(transcript)
 
 	//before we grade
 	edited, err := editApplied(task, workDir)
@@ -272,7 +336,7 @@ func Run(task Task, cfg Config) (Result, error) {
 		NumCtx: agent.NumCTX, Temperature: agent.Temperature, Seed: cfg.Seed,
 		PromptHash: hex.EncodeToString(sum[:]), GitCommit: cfg.GitCommit, OllamaVersion: cfg.OllamaVersion,
 		Passed: grade.Passed, NoTools: task.NoTools, Tampered: grade.Tampered, Ended: ended, EditApplied: edited,
-		FinalReply: reply, Transcript: history[1:],
+		FinalReply: reply, Transcript: transcript,
 		ToolCalls: calls, ToolErrors: errs,
 		UnnecessaryCalls: unnecessary, ApprovedCommands: approved, DeclinedCommands: declined, GradeOutput: grade.Output,
 		Rounds: stats.Rounds, Nudges: stats.Nudges, VerifyFollowUps: stats.VerifyFollowUps, Recovered: stats.Recovered,
@@ -283,6 +347,7 @@ func Run(task Task, cfg Config) (Result, error) {
 		LoadMS:    stats.LoadTime.Milliseconds(),
 		PrefillMS: stats.PrefillTime.Milliseconds(),
 		GenMS:     stats.GenTime.Milliseconds(),
+		RalphMax:  cfg.RalphMax, IterationsUsed: ralph.Iterations, StopReason: string(ralph.Stop),
 	}, nil
 
 }

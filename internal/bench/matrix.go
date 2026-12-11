@@ -14,6 +14,9 @@ type MatrixConfig struct {
 	OllamaVersion string
 	// Seed is the base seed; 0 leaves every run random.
 	Seed int
+	// RalphMax and RalphPrompt pass through to every run (see Config).
+	RalphMax    int
+	RalphPrompt string
 }
 
 // runSeed gives each repeat its own seed. One shared seed would make the n
@@ -39,7 +42,7 @@ func RunMatrix(tasks []Task, mc MatrixConfig, w io.Writer, progress func(done, t
 	for _, model := range mc.Models {
 		for _, task := range tasks {
 			for i := 0; i < mc.N; i++ {
-				res, err := Run(task, Config{Model: model, Host: mc.Host, RunIndex: i, GitCommit: mc.GitCommit, OllamaVersion: mc.OllamaVersion, Seed: runSeed(mc.Seed, i)})
+				res, err := Run(task, Config{Model: model, Host: mc.Host, RunIndex: i, GitCommit: mc.GitCommit, OllamaVersion: mc.OllamaVersion, Seed: runSeed(mc.Seed, i), RalphMax: mc.RalphMax, RalphPrompt: mc.RalphPrompt})
 				if err != nil {
 					return fmt.Errorf("%s / %s / run %d: %w", model, task.Name, i, err)
 				}
