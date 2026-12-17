@@ -34,6 +34,16 @@ const (
 // the default (ask the user); bench replaces it to approve only test runs.
 var ApproveCommand = func(dir string, argv []string) bool { return Approve("command") }
 
+// BlockCommand is policy, checked before anyone is asked: a non-empty reason
+// refuses the command with an "error: command blocked: " reply, so a model that
+// keeps trying trips the failure-streak guard. nil (the default) blocks nothing.
+// Ralph's auto mode sets it from CheckCommand, since nobody is there to ask.
+var BlockCommand func(dir string, argv []string) string
+
+// BlockedPrefix starts every BlockCommand refusal; the agent keys on it to know
+// the command never ran.
+const BlockedPrefix = "error: command blocked: "
+
 func runCommandHelper(call *ollama.ToolCall, root string) ollama.Message {
 	command, ok := call.Function.Arguments["command"].(string)
 	if !ok || command == "" {
@@ -66,11 +76,17 @@ func runCommandHelper(call *ollama.ToolCall, root string) ollama.Message {
 		}
 	}
 
+	if BlockCommand != nil {
+		if reason := BlockCommand(dir, append([]string{command}, arguments...)); reason != "" {
+			printLoud("[tool] run_command blocked: ", reason)
+			return ollama.Message{Role: "tool", Content: BlockedPrefix + reason}
+		}
+	}
+
 	printLoud("----- MetCode wants to run a command ------")
 	printLoud("directory: ", dir)
 	printLoud("Command: ", command, strings.Join(arguments, " "))
 	printLoud("------------------------------")
-	printLoud("Run this command? (y/n)")
 
 	if !ApproveCommand(dir, append([]string{command}, arguments...)) {
 		return ollama.Message{Role: "tool", Content: "command canceled by user"}

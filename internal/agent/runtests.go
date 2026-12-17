@@ -65,9 +65,9 @@ func (a *Agent) noteToolResult(call ollama.ToolCall, result ollama.Message) {
 			a.changedSinceTests = true
 		}
 	case "run_command":
-		// a failed command may still have written files, so only a decline
-		// (the command never ran) leaves the code as it was
-		if result.Content != "command canceled by user" {
+		// a failed command may still have written files, so only a decline or
+		// a block (the command never ran) leaves the code as it was
+		if result.Content != "command canceled by user" && !strings.HasPrefix(result.Content, tools.BlockedPrefix) {
 			a.changedSinceTests = true
 		}
 	}
@@ -96,22 +96,39 @@ func (a *Agent) SetTestCommand(command []string, approved bool) {
 // TestCommand is the command run_tests runs, nil when it is off.
 func (a *Agent) TestCommand() []string { return a.testCommand }
 
+// TestsApproved reports whether the test command may run without asking: set
+// by the user, or allowed once already this session.
+func (a *Agent) TestsApproved() bool { return a.testsApproved && !a.testsDeclined }
+
+// ApproveTests records a yes to the test command, as the /ralph launch gate does.
+func (a *Agent) ApproveTests() {
+	a.testsApproved = true
+	a.testsDeclined = false
+}
+
 func (a *Agent) testsAvailable() bool {
 	return len(a.testCommand) > 0 && !a.testsDeclined
 }
 
-// requestTools is tools.All, minus run_tests when it cannot run. A tool that can
-// only ever answer with an error is a trap for small models. It returns a copy
-// and never edits tools.All, which is shared package state.
+// requestTools is tools.All, minus run_tests when it cannot run and minus the
+// plan tools inside Ralph. A tool that can only ever answer with an error is a
+// trap for small models. It returns a copy and never edits tools.All, which is
+// shared package state.
 func (a *Agent) requestTools() []ollama.Tool {
-	if a.testsAvailable() {
+	dropTests := !a.testsAvailable()
+	if !dropTests && !a.noPlanTools {
 		return tools.All
 	}
 	out := make([]ollama.Tool, 0, len(tools.All))
 	for _, t := range tools.All {
-		if t.Function.Name != runTestsTool {
-			out = append(out, t)
+		name := t.Function.Name
+		if dropTests && name == runTestsTool {
+			continue
 		}
+		if a.noPlanTools && (name == "create_plan" || name == "update_plan") {
+			continue
+		}
+		out = append(out, t)
 	}
 	return out
 }

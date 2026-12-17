@@ -4,6 +4,8 @@ package ui
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -31,6 +33,8 @@ type CLI struct {
 	// TestsFrom says where run_tests got its command (a file like go.mod, or
 	// --verify / /verify), so the welcome line can say why.
 	TestsFrom string
+	// RalphMode is this session's /ralph mode; empty means start.
+	RalphMode ralphMode
 }
 
 func New(a *agent.Agent, systemPrompt string) *CLI {
@@ -123,7 +127,15 @@ func (c *CLI) Run() {
 			continue
 		}
 
-		reply, err := c.Agent.Turn(&history, input)
+		var reply string
+		var err error
+		interruptible(func(ctx context.Context) {
+			reply, err = c.Agent.Turn(ctx, &history, input)
+		})
+		if errors.Is(err, context.Canceled) {
+			fmt.Println("interrupted")
+			continue
+		}
 		if err != nil {
 			fmt.Println("error: ", err)
 			continue

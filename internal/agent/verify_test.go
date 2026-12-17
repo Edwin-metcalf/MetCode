@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -64,7 +65,7 @@ func TestTurn_VerifiesAfterEdit(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	reply, err := a.Turn(&history, "fix add.go")
+	reply, err := a.Turn(context.Background(), &history, "fix add.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestTurn_VerifyFailureLetsModelFix(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -161,7 +162,7 @@ func TestTurn_VerifyFailureFollowsUpOnceThenStops(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,7 +199,7 @@ func TestTurn_VerifyFollowUpLeadsToFix(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	reply, err := a.Turn(&history, "fix add.go")
+	reply, err := a.Turn(context.Background(), &history, "fix add.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestTurn_DeclinedEditAfterVerifyFailureIsNotFollowedUp(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 	if stats.VerifyFollowUps != 0 || stats.Calls != 4 {
@@ -270,7 +271,7 @@ func TestTurn_VerifyCappedAtTwoAttempts(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -295,7 +296,7 @@ func TestTurn_VerifyStartErrorStops(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -315,7 +316,7 @@ func TestTurn_NoEditSkipsVerify(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "hello"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "hello"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -337,7 +338,7 @@ func TestTurn_CanceledEditSkipsVerify(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -357,7 +358,7 @@ func TestTurn_TestFilesReadOnlyWhileVerifying(t *testing.T) {
 	a := &Agent{Model: "test", Host: host, Root: root, Verify: script.run}
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "fix add.go"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "fix add.go"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -386,7 +387,7 @@ func TestTurn_TestFilesEditableWithoutVerify(t *testing.T) {
 	a := &Agent{Model: "test", Host: host, Root: root}
 	var history []ollama.Message
 
-	if _, err := a.Turn(&history, "write a test"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "write a test"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "add_test.go")); err != nil {

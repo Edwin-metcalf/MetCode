@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,7 +11,7 @@ import (
 )
 
 // function desgined to take a ollama.message slice and return a string of its conent summarized
-func (a *Agent) CompactHistory(history *[]ollama.Message) (string, error) {
+func (a *Agent) CompactHistory(ctx context.Context, history *[]ollama.Message) (string, error) {
 	summarizePrompt := `Summarize the conversation above so it can replace the full history. 
 		Keep: file paths, function/class names, decisions made, current task state, errors encountered, what was accomplished.
 		Drop: greetings and conversational filler. 
@@ -28,7 +29,7 @@ func (a *Agent) CompactHistory(history *[]ollama.Message) (string, error) {
 	}}
 
 	//summarize everything but system prompt dont need that
-	chatResponse, err := a.chat(historyPlus, true)
+	chatResponse, err := a.chat(ctx, historyPlus, true)
 	if err != nil {
 		return "", err
 	}

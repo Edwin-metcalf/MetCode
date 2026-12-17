@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +44,7 @@ func TestTurn_ToolCallThenAnswer(t *testing.T) {
 	a := &Agent{Model: "test", Host: host, Root: t.TempDir()}
 	var history []ollama.Message
 
-	reply, err := a.Turn(&history, "what files are here?")
+	reply, err := a.Turn(context.Background(), &history, "what files are here?")
 	if err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestTurn_StatsSumAcrossRounds(t *testing.T) {
 	a.Stats = func(s TurnStats) { got = s }
 
 	var history []ollama.Message
-	if _, err := a.Turn(&history, "what files are here?"); err != nil {
+	if _, err := a.Turn(context.Background(), &history, "what files are here?"); err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
 
@@ -117,7 +118,7 @@ func TestTurn_StatsCalledOnceOnError(t *testing.T) {
 	a.Stats = func(TurnStats) { calls++ }
 
 	var history []ollama.Message
-	if _, err := a.Turn(&history, "keep going"); err == nil {
+	if _, err := a.Turn(context.Background(), &history, "keep going"); err == nil {
 		t.Fatal("want an error once the tool-round cap is hit, got nil")
 	}
 	if calls != 1 {
@@ -157,7 +158,7 @@ func TestTurn_SalvagesToolCallFromContent(t *testing.T) {
 			a.Stats = func(s TurnStats) { stats = s }
 
 			var history []ollama.Message
-			reply, err := a.Turn(&history, "read hi.txt")
+			reply, err := a.Turn(context.Background(), &history, "read hi.txt")
 			if err != nil {
 				t.Fatalf("Turn returned error: %v", err)
 			}
@@ -208,7 +209,7 @@ func TestTurn_HallucinatedToolNameIsRoutedToHandle(t *testing.T) {
 	a := &Agent{Model: "test", Host: host, Root: t.TempDir()}
 	var history []ollama.Message
 
-	reply, err := a.Turn(&history, "make a file")
+	reply, err := a.Turn(context.Background(), &history, "make a file")
 	if err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
@@ -247,7 +248,7 @@ func TestTurn_AliasIsResolvedToEditFile(t *testing.T) {
 	tools.Quiet = true
 	t.Cleanup(func() { tools.Approve, tools.Quiet = oldApprove, oldQuiet })
 
-	reply, err := a.Turn(&history, "make a file")
+	reply, err := a.Turn(context.Background(), &history, "make a file")
 	if err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
@@ -284,7 +285,7 @@ func TestTurn_PlainProseIsNotSalvaged(t *testing.T) {
 	a.Stats = func(s TurnStats) { stats = s }
 
 	var history []ollama.Message
-	reply, err := a.Turn(&history, "hi")
+	reply, err := a.Turn(context.Background(), &history, "hi")
 	if err != nil {
 		t.Fatalf("Turn returned error: %v", err)
 	}
@@ -327,7 +328,7 @@ func TestChat_SendsSeed(t *testing.T) {
 	host := captureOllama(t, "hi", &req)
 	a := &Agent{Model: "test", Host: host, Seed: 42}
 
-	if _, err := a.chat([]ollama.Message{{Role: "user", Content: "hi"}}, false); err != nil {
+	if _, err := a.chat(context.Background(), []ollama.Message{{Role: "user", Content: "hi"}}, false); err != nil {
 		t.Fatal(err)
 	}
 	if req.Options.Seed != 42 {
@@ -438,7 +439,7 @@ func TestCompactHistory_RequestShape(t *testing.T) {
 		{Role: "tool", Content: "package main"},
 	}
 
-	summary, err := a.CompactHistory(&history)
+	summary, err := a.CompactHistory(context.Background(), &history)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -482,7 +483,7 @@ func TestCompactHistory_DoesNotMutateHistory(t *testing.T) {
 	history[0] = ollama.Message{Role: "system", Content: "sys"}
 	history[1] = ollama.Message{Role: "user", Content: "hi"}
 
-	if _, err := a.CompactHistory(&history); err != nil {
+	if _, err := a.CompactHistory(context.Background(), &history); err != nil {
 		t.Fatal(err)
 	}
 	if len(history) != 2 {
@@ -500,7 +501,7 @@ func TestCompactHistory_EmptySummaryIsError(t *testing.T) {
 	a := &Agent{Model: "test", Host: host}
 
 	history := []ollama.Message{{Role: "user", Content: "hi"}}
-	if _, err := a.CompactHistory(&history); err == nil {
+	if _, err := a.CompactHistory(context.Background(), &history); err == nil {
 		t.Fatalf("an empty summary should return an error")
 	}
 }

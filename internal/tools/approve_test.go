@@ -192,3 +192,31 @@ func TestEditFileHelper_NoChangeIsAnError(t *testing.T) {
 		})
 	}
 }
+
+// BlockCommand refuses before the user is asked, with the error prefix the
+// failure-streak guard counts.
+func TestBlockCommand_RefusesBeforeAsking(t *testing.T) {
+	kinds := recordApprove(t, true)
+	asked := false
+	oldCmd, oldBlock := ApproveCommand, BlockCommand
+	ApproveCommand = func(string, []string) bool { asked = true; return true }
+	BlockCommand = func(dir string, argv []string) string {
+		if argv[0] == "rm" {
+			return "rm is not on the allowlist"
+		}
+		return ""
+	}
+	t.Cleanup(func() { ApproveCommand, BlockCommand = oldCmd, oldBlock })
+
+	call := &ollama.ToolCall{Function: ollama.CalledFunction{
+		Name:      "run_command",
+		Arguments: map[string]any{"command": "rm", "arguments": []any{"a.go"}},
+	}}
+	got := runCommandHelper(call, t.TempDir())
+	if got.Content != BlockedPrefix+"rm is not on the allowlist" {
+		t.Errorf("reply = %q", got.Content)
+	}
+	if asked || len(*kinds) != 0 {
+		t.Error("a blocked command still asked for approval")
+	}
+}
